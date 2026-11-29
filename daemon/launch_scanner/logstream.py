@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import http.client
 import json
 import logging
 import os
@@ -26,8 +25,6 @@ import ssl
 import struct
 import threading
 import time
-import urllib.error
-import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -44,36 +41,10 @@ except Exception:  # pragma: no cover
     except Exception:
         raise
 
-# Helius pacer (2026-11-17 pacing fix): every Helius URL in the
-# failover pool takes a pacer token first. Public URLs are unpaced.
-try:
-    import helius_ratelimit as _helius_ratelimit
-except Exception:  # pragma: no cover
-    try:
-        from daemon.launch_scanner import helius_ratelimit \
-            as _helius_ratelimit
-    except Exception:
-        _helius_ratelimit = None  # type: ignore
-
-
-def _helius_bucket(url: str) -> str:
-    """Shared-guard bucket id for a Helius URL's key, "" otherwise.
-
-    The key value is parsed in memory only and never logged or
-    returned. Public URLs (no api-key param) get ""."""
-    try:
-        if "helius-rpc.com" not in (url or ""):
-            return ""
-        qs = urlsplit(url).query
-        for part in qs.split("&"):
-            if part.startswith("api-key="):
-                key = part[len("api-key="):]
-                if _helius_ratelimit is not None and key:
-                    return _helius_ratelimit.bucket_id_for_key(key)
-                return ""
-        return ""
-    except Exception:
-        return ""
+# (Batch 6, N12: the Helius pacer import and _helius_bucket lived
+# here only for the removed non-central failover branch. Pacing now
+# belongs to the central router; nothing in this module paces a
+# direct URL any more.)
 
 logger = logging.getLogger("forex_agent.daemon.launch_scanner.logstream")
 
@@ -414,7 +385,17 @@ class LogStream:
                  intake_home=None,intake_filename='logstream_intake.json'):
         from daemon.intelligence.acquisition.routine import websocket_url
         self._ws_url = ws_url or websocket_url(purpose="normal_scanning")
-        self._central_rpc = not bool(http_rpc or http_rpcs)
+        # Batch 6, N12: ALL reads go through the central router
+        # (daemon.intelligence.acquisition.routine.call) — budgets,
+        # attribution, and failover live there. The old non-central
+        # branch did its own healthiest-first endpoint failover
+        # outside the router (no budget, no attribution) and is
+        # removed. http_rpc/http_rpcs are accepted for call-site
+        # compatibility only: the URLs are recorded in
+        # _http_rpc_urls for introspection and otherwise IGNORED
+        # (warned, never dialed). The only live constructor passes
+        # neither (daemon/launch_scanner/__init__.py).
+        self._central_rpc = True
         if http_rpcs:
             urls = [u for u in http_rpcs if u]
         elif http_rpc:
@@ -423,10 +404,12 @@ class LogStream:
             urls = list(HTTP_RPC_URLS)
         if not urls:
             urls = list(HTTP_RPC_URLS)
+        if http_rpc or http_rpcs:
+            logger.warning(
+                "logstream: explicit http_rpc/http_rpcs are ignored; "
+                "all reads route through the central router")
         self._http_rpc_url = urls[0]  # legacy single-url attribute
         self._http_rpc_urls = urls
-        self._rpc_health = {u: 1.0 for u in urls}
-        self._rpc_active = urls[0]
         self._programs = programs
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -440,33 +423,16 @@ class LogStream:
             from stream_intake import StreamIntake
         self._intake=StreamIntake(intake_home or os.environ.get('FOREX_AGENT_HOME',Path.home()/'.forex-agent'),filename=intake_filename)
         self._selective_enricher = None
-        if self._central_rpc:
-            try:
-                from daemon.intelligence.acquisition.selective_enrichment import SelectiveEnrichment
-                self._selective_enricher = SelectiveEnrichment(home=str(self._intake.path.parent.parent))
-            except Exception:
-                logger.warning('selective diagnostics unavailable at initialization')
+        try:
+            from daemon.intelligence.acquisition.selective_enrichment import SelectiveEnrichment
+            self._selective_enricher = SelectiveEnrichment(home=str(self._intake.path.parent.parent))
+        except Exception:
+            logger.warning('selective diagnostics unavailable at initialization')
         self._last_retry_ts=0.0
         # RPC politeness / failure accounting (worker thread only).
         self._last_rpc_ts = 0.0
         self._rpc_fail_count = 0
         self._last_rpc_warn = 0.0
-
-    @property
-    def rpc_urls(self) -> List[str]:
-        """Endpoints ordered by current health (healthiest first)."""
-        return sorted(self._http_rpc_urls,
-                      key=lambda u: self._rpc_health.get(u, 0.0),
-                      reverse=True)
-
-    def _bump_rpc_health(self, url: str, ok: bool) -> None:
-        h = self._rpc_health.get(url, 1.0)
-        self._rpc_health[url] = (min(1.0, h + 0.3) if ok
-                                 else max(0.0, h - 0.4))
-        if ok and url != self._rpc_active:
-            logger.warning("logstream rpc failover: now using %s",
-                           _rpc_label(url))
-            self._rpc_active = url
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -653,7 +619,7 @@ class LogStream:
         if not isinstance(signatures,list) or not signatures or signatures[0]!=sig:
             return None
         mint = extract_mint(tx)
-        if mint is None and self._central_rpc:
+        if mint is None:
             # Selective investigation only. Never synthesize a raw transaction,
             # infer a mint from provider prose, or promote uncertain evidence.
             try:
@@ -678,67 +644,32 @@ class LogStream:
             self._last_rpc_warn = now
 
     def _http_rpc(self, method: str, params: List[Any]) -> Any:
-        """JSON-RPC with endpoint failover.
+        """JSON-RPC through the central router ONLY (Batch 6, N12).
 
-        Tries endpoints healthiest-first, two attempts each. A dead
-        endpoint is skipped next time; the first success re-arms it.
-        Returns the result, or None when every endpoint failed.
-
-        Pacing (2026-11-17): a Helius URL is attempted only with a
-        pacer token for its key's bucket (one token per logical
-        call; both attempts share it). No token -> that URL is
-        skipped and the chain fails over to the next URL (usually
-        a public endpoint). A 429 reports to the pacer (progressive
-        backoff + single probe); a success clears the cooldown.
+        Every read goes through ``routine.call`` — one budget, one
+        attribution ledger, router-owned failover. The old raw
+        urllib failover branch (healthiest-first over
+        ``_http_rpc_urls``, no budget, no attribution) is deleted:
+        it had no live caller and could have been re-enabled by
+        passing explicit endpoints to the constructor. Returns the
+        result, or None when the router refuses or fails. Never
+        raises.
         """
-        if getattr(self, "_central_rpc", False):
+        try:
             from daemon.intelligence.acquisition.routine import call
-            result = call(method, params, hints={"purpose":"normal_scanning"})
-            import copy
-            self._last_tx_evidence = {k:copy.deepcopy(result.get(k)) for k in (
-                'provider','kind','attempts','fallback','fallback_difference','cached',
-                'decision_usable','degraded','completeness','note')}
-            self._last_tx_evidence.update(recorded=True,method=method,observed_at=time.time())
-            return result.get('result') if result.get('decision_usable',False) else None
-        payload = json.dumps({"jsonrpc": "2.0", "id": 1,
-                              "method": method, "params": params}).encode()
-        transient = (http.client.IncompleteRead,
-                     http.client.RemoteDisconnected,
-                     http.client.BadStatusLine, socket.timeout,
-                     urllib.error.URLError, ConnectionError)
-        last_exc: Optional[BaseException] = None
-        for url in self.rpc_urls:
-            bucket = _helius_bucket(url)
-            if bucket and _helius_ratelimit is not None:
-                if not _helius_ratelimit.pacer_acquire(bucket):
-                    continue  # pacer: no token — fail over, no HTTP
-            req = urllib.request.Request(
-                url, data=payload,
-                headers={"Content-Type": "application/json",
-                         "User-Agent": "forex-agent/1.0",
-                         "Connection": "close"})
-            for attempt in range(2):
-                try:
-                    with urllib.request.urlopen(req, timeout=15) as resp:
-                        data = json.loads(
-                            resp.read().decode("utf-8", "replace"))
-                    self._bump_rpc_health(url, True)
-                    if bucket and _helius_ratelimit is not None:
-                        _helius_ratelimit.pacer_report(bucket, True)
-                    return data.get("result")
-                except transient as exc:
-                    last_exc = exc
-                    time.sleep(0.5 * (attempt + 1))
-                except Exception as exc:
-                    # Non-transient HTTP error (4xx/5xx, e.g. a rate-limited
-                    # key): mark this URL down and FAIL OVER to the next URL
-                    # instead of abandoning the whole chain. Only when every
-                    # URL is exhausted do we return None.
-                    if bucket and _helius_ratelimit is not None \
-                            and getattr(exc, "code", None) == 429:
-                        _helius_ratelimit.pacer_report(bucket, False)
-                    self._note_rpc_failure(method, exc)
-                    break
-            self._bump_rpc_health(url, False)
-        self._note_rpc_failure(method, last_exc)
-        return None
+            result = call(method, params,
+                          hints={"purpose": "normal_scanning"})
+        except Exception as exc:
+            self._note_rpc_failure(method, exc)
+            return None
+        if not isinstance(result, dict):
+            self._note_rpc_failure(method, TypeError("bad router result"))
+            return None
+        import copy
+        self._last_tx_evidence = {k: copy.deepcopy(result.get(k)) for k in (
+            'provider', 'kind', 'attempts', 'fallback',
+            'fallback_difference', 'cached',
+            'decision_usable', 'degraded', 'completeness', 'note')}
+        self._last_tx_evidence.update(recorded=True, method=method,
+                                      observed_at=time.time())
+        return result.get('result') if result.get('decision_usable', False) else None

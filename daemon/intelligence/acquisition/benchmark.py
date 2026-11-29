@@ -611,6 +611,35 @@ class MethodFixtureTransport:
         return _Resp()
 
 
+def _seed_fake_provider_keys(home):
+    """Write FAKE provider credentials into a scratch home dir.
+
+    Batch 6 env-leak fix: the benchmark used to inject fake keys
+    into os.environ (ALCHEMY_API_KEY / CHAINSTACK_ENDPOINT), which
+    leaked into the calling process. Adapters read keys from the
+    env OR from key files under their home (providers.base:
+    alchemy_key / chainstack_endpoint), so the fake values are
+    passed explicitly here instead: a scratch home seeded with
+    the same fake values, handed to each router/adapter as its
+    home. The values stay fake ("testkey-not-real", an .invalid
+    host), stay out of os.environ, and only ever reach the mocked
+    transport — the fake hosts in the suite report prove it."""
+    import os
+    for rel, value in (
+            ("alchemy/api_key", "testkey-not-real"),
+            ("chainstack/endpoint",
+             "https://chainstack.example.invalid/abc")):
+        path = os.path.join(home, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write(value)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+    return home
+
+
 def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
                       calls_adapter=100, pipeline_events=200,
                       wss_messages=200, backfill_runs=5):
@@ -621,16 +650,17 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
     and does not prove) plus the UNMEASURED list with AGT
     procedures. Raises nothing for a missing fixture — a missing
     input is reported as an UNMEASURED entry, never a fabricated
-    number."""
+    number.
+
+    The process environment is never touched: fake provider keys
+    are passed explicitly via seeded scratch homes (see
+    _seed_fake_provider_keys), never via os.environ."""
     import os
     import tempfile
     from . import provider_router as router_mod
     from .event_backfill import BackfillDriver
     from .providers import make_adapter
 
-    os.environ.setdefault("ALCHEMY_API_KEY", "testkey-not-real")
-    os.environ.setdefault(
-        "CHAINSTACK_ENDPOINT", "https://chainstack.example.invalid/abc")
     fixtures = {
         "getSlot": load_recorded_rpc_fixture(repo_root, "live_getSlot"),
         "getAccountInfo": load_recorded_rpc_fixture(
@@ -646,7 +676,8 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
               "tables": {}, "unmeasured": []}
 
     def fresh_router(helius_enabled=False):
-        home = tempfile.mkdtemp(prefix="phase10_router_")
+        home = _seed_fake_provider_keys(
+            tempfile.mkdtemp(prefix="phase10_router_"))
         return router_mod.ProviderRouter(
             home=home, helius_enabled=helius_enabled,
             transport=transport)
@@ -723,9 +754,12 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
     report["tables"]["router_workloads"] = router_table
 
     # -- (b) per-provider adapter call path (mocked) ----------------
+    adapter_home = _seed_fake_provider_keys(
+        tempfile.mkdtemp(prefix="phase10_adapters_"))
     adapter_table = {}
     for provider in ("alchemy", "chainstack", "public"):
-        adapter = make_adapter(provider, transport=transport)
+        adapter = make_adapter(provider, home=adapter_home,
+                               transport=transport)
         adapter_table[provider] = {
             "getSlot": benchmark_adapter(adapter, "getSlot", [],
                                          calls=calls_adapter),
@@ -865,7 +899,8 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
     # is explicitly refused and remains an unrecovered gap.
     def _recover_router_once():
         router = router_mod.ProviderRouter(
-            home=tempfile.mkdtemp(prefix="phase10_backfill_rt_"),
+            home=_seed_fake_provider_keys(
+                tempfile.mkdtemp(prefix="phase10_backfill_rt_")),
             helius_enabled=False, transport=transport)
         driver = BackfillDriver(
             router,
@@ -886,7 +921,8 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
     # and land in the unrecovered gap. This is a measured property
     # of the router-mediated path, not of the driver.
     cap_router = router_mod.ProviderRouter(
-        home=tempfile.mkdtemp(prefix="phase10_backfill_cap_"),
+        home=_seed_fake_provider_keys(
+            tempfile.mkdtemp(prefix="phase10_backfill_cap_")),
         helius_enabled=False, transport=bf_transport)
     cap_driver = BackfillDriver(
         cap_router, home=tempfile.mkdtemp(prefix="phase10_backfill_cap_"))
@@ -1008,7 +1044,8 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
             "blockTime": None}}}}
     helius_events = []
     hrouter = router_mod.ProviderRouter(
-        home=tempfile.mkdtemp(prefix="phase10_helius_"),
+        home=_seed_fake_provider_keys(
+            tempfile.mkdtemp(prefix="phase10_helius_")),
         helius_enabled=True, transport=transport)
     stream = hs.HeliusParsedStreamClient(
         wss_url="wss://fake.invalid/?api-key=testkey-not-real",

@@ -345,7 +345,7 @@ _TRACKER_SCRIPT = os.path.join(
 
 
 def _positions_path():
-    home = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+    home = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
     return os.path.join(home, "degen_positions.json")
 
 

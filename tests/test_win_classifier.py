@@ -101,5 +101,115 @@ if _HAS_SKLEARN:
 else:
     print("SKIP classifier tests (no sklearn)")
 
+# --- model persistence: hash-verified, tamper refused (Batch 6, N11) ---
+import hashlib
+import pickle
+import tempfile
+from pathlib import Path
+
+from win_classifier import _hash_path
+
+_tmpdir = tempfile.mkdtemp(prefix="win-clf-")
+_model_path = os.path.join(_tmpdir, "win_classifier.json")
+
+
+def _untrained(path):
+    loaded = WinClassifier.load(path)
+    return loaded.model is None and loaded.predict_proba(X[0]) == 0.5
+
+
+if _HAS_SKLEARN:
+    clf = WinClassifier().train(X, y)
+    p_before = clf.predict_proba(X[0])
+    clf.save(_model_path)
+    reloaded = WinClassifier.load(_model_path)
+    check("load: verified trained model predicts identically",
+          reloaded.model is not None
+          and reloaded.predict_proba(X[0]) == p_before)
+else:
+    # No sklearn here: exercise the same save/load bytes with a
+    # picklable stand-in model (save/load do not need sklearn).
+    clf = WinClassifier()
+    clf.model = {"stub": "model"}
+    clf.trained_at = 1234567.0
+    clf.n_train = 42
+    clf.save(_model_path)
+    reloaded = WinClassifier.load(_model_path)
+    check("load: verified model loads with its model intact",
+          isinstance(reloaded, WinClassifier)
+          and reloaded.model == {"stub": "model"})
+    check("load: verified model keeps its metadata",
+          reloaded.trained_at == 1234567.0 and reloaded.n_train == 42)
+check("save: model file written", os.path.isfile(_model_path))
+check("save: sha256 sidecar written",
+      os.path.isfile(_hash_path(_model_path)))
+with open(_model_path, "rb") as fh:
+    _blob = fh.read()
+with open(_hash_path(_model_path), encoding="ascii") as fh:
+    _digest = fh.read().strip()
+check("save: sidecar holds the sha256 of the model bytes",
+      _digest == hashlib.sha256(_blob).hexdigest())
+check("save: model file is 0600",
+      (os.stat(_model_path).st_mode & 0o777) == 0o600)
+check("save: sidecar is 0600",
+      (os.stat(_hash_path(_model_path)).st_mode & 0o777) == 0o600)
+# Tampered bytes, stale sidecar: refused, never unpickled.
+# (XOR the byte so the write always changes it.)
+with open(_model_path, "r+b") as fh:
+    fh.seek(10)
+    _byte = fh.read(1)
+    fh.seek(10)
+    fh.write(bytes([_byte[0] ^ 0xFF]))
+check("load: tampered bytes refused (untrained)",
+      _untrained(_model_path))
+# Tampered sidecar: refused.
+clf.save(_model_path)
+with open(_hash_path(_model_path), "w", encoding="ascii") as fh:
+    fh.write("0" * 64)
+check("load: tampered sidecar refused (untrained)",
+      _untrained(_model_path))
+
+# Legacy unsigned file (pickle, no sidecar): refused, never executed.
+_marker = os.path.join(_tmpdir, "evil-ran.txt")
+
+
+def _touch_marker(path):
+    with open(path, "w") as fh:
+        fh.write("ran")
+
+
+class _Evil:
+    def __reduce__(self):
+        return (_touch_marker, (_marker,))
+
+
+with open(_model_path, "wb") as fh:
+    fh.write(pickle.dumps(_Evil()))
+if os.path.exists(_hash_path(_model_path)):
+    os.remove(_hash_path(_model_path))
+check("load: unsigned legacy model refused (untrained)",
+      _untrained(_model_path))
+check("load: unsigned legacy model never executed",
+      not os.path.exists(_marker))
+# Garbage bytes WITH a matching digest: unpickle fails, still refused.
+_garbage = b"not a pickle at all"
+with open(_model_path, "wb") as fh:
+    fh.write(_garbage)
+with open(_hash_path(_model_path), "w", encoding="ascii") as fh:
+    fh.write(hashlib.sha256(_garbage).hexdigest())
+check("load: garbage with matching digest refused (untrained)",
+      _untrained(_model_path))
+# Verified bytes of the wrong type: refused, not trusted.
+_dict_blob = pickle.dumps({"not": "a classifier"})
+with open(_model_path, "wb") as fh:
+    fh.write(_dict_blob)
+with open(_hash_path(_model_path), "w", encoding="ascii") as fh:
+    fh.write(hashlib.sha256(_dict_blob).hexdigest())
+check("load: verified non-classifier payload refused (untrained)",
+      _untrained(_model_path))
+# Missing file entirely: untrained, never raises.
+check("load: missing file is untrained, never raises",
+      _untrained(os.path.join(_tmpdir, "does-not-exist.json")))
+
 print(f"\n{len(FAIL)} failures")
 sys.exit(1 if FAIL else 0)

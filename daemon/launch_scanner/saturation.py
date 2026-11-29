@@ -51,7 +51,7 @@ import urllib.request
 
 logger = logging.getLogger("forex_agent.daemon.launch_scanner.saturation")
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 STATE_PATH = os.path.join(HOME, "ticker_saturation.json")
 # Local P4 recorder birth log (HOME/recorder/events-YYYYMMDD*.jsonl):
 # fallback census source when the pump.fun frontend API is dark.

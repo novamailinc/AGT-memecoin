@@ -279,6 +279,13 @@ Most suites are plain scripts run directly with Python 3.12:
 python3 tests/test_<name>.py
 ```
 
+The full gated suite (pytest plus `scripts/run_script_tests.py`) is
+Linux-only: it runs inside the networkless containment in
+`scripts/contained.sh` (Linux namespaces), and CI is ubuntu-only.
+There is no macOS/Windows run path; the code itself resolves all
+host paths from the environment or the current user's home, so no
+host-specific path is baked in (Batch 6, N7/(p)).
+
 ## Safety model
 
 - **Two modes, both safe.** Paper mode and the live demo move no real money — the demo runs on live market data with a demo balance.

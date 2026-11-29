@@ -75,8 +75,14 @@ ALLOWLIST = {
     "daemon/launch_scanner/reserves.py": (
         True, "paced choke point: rpc() acquires a token before "
         "_rpc_attempt"),
-    "daemon/launch_scanner/logstream.py": (
-        True, "paced _http_rpc"),
+    # NOTE (Batch 6, N12): daemon/launch_scanner/logstream.py was
+    # REMOVED from this allowlist on purpose — its non-central
+    # _http_rpc failover branch (the only direct Helius path it had)
+    # is deleted, it no longer mentions helius-rpc.com at all, and
+    # every read routes through routine.call. The explicit checks
+    # below pin that absence; if logstream ever regains a direct
+    # Helius path, the "no unallowlisted file" check fails until a
+    # human allowlists (and paces) it again.
     "daemon/launch_scanner/deployers.py": (
         False, "central routine facade, no direct HTTP"),
     "daemon/launch_scanner/instant_safety.py": (
@@ -94,8 +100,10 @@ ALLOWLIST = {
         "gone); reserves.rpc_url_pairs appends it as a third "
         "Helius key source, fail-soft to disk keys"),
     "daemon/launch_scanner/__init__.py": (
-        False, "builds the Helius URL only to hand it to the paced "
-        "LogStream; its own urlopen calls are Telegram/DexScreener"),
+        False, "builds the Helius URL only to hand it to the "
+        "central-router LogStream (Batch 6, N12: LogStream records "
+        "explicit endpoints and never dials them); its own urlopen "
+        "calls are Telegram/DexScreener"),
     "daemon/launch_scanner/armed_watch.py": (
         True, "WSS handshake paced since 2026-11-22 "
         "(pacer_acquire before connect, pacer_report on a 429 "
@@ -106,7 +114,8 @@ ALLOWLIST = {
         True, "paced rpc_call (2026-11-18 fix); cron currently "
         "disabled, last run 2026-11-14"),
     "scripts/spark-feed": (
-        False, "hands Helius URLs to the paced LogStream; makes no "
+        False, "hands Helius URLs to the central-router LogStream "
+        "(recorded, never dialed since Batch 6, N12); makes no "
         "HTTP calls itself"),
     "scripts/smart-watcher": (
         False, "DORMANT — killed 2026-10-29, not scheduled; must be "
@@ -191,6 +200,18 @@ def test_allowlist_complete():
               'daemon.intelligence.acquisition.routine import read' in body)
         check('central caller has no direct HTTP: '+module,
               not any(pattern in body for pattern in CALL_PATTERNS))
+    # Batch 6, N12: logstream.py must stay OUT of the allowlist —
+    # it has no direct Helius path any more. Pin the absence so a
+    # future re-introduction fails loudly here instead of silently
+    # reappearing as an unpaced caller.
+    _ls = _read(os.path.join(
+        REPO_ROOT, "daemon/launch_scanner/logstream.py"))
+    check("logstream: no direct Helius host mention (central only)",
+          "helius-rpc.com" not in _ls)
+    check("logstream: no direct HTTP call site (central only)",
+          "urlopen" not in _ls)
+    check("logstream: no pacer token of its own (central only)",
+          "pacer_acquire" not in _ls)
     # The grader regression, stated plainly.
     grader = _read(os.path.join(REPO_ROOT, "scripts", "nightly-grader"))
     check("nightly-grader rpc_call is paced (regression 2026-11-18)",

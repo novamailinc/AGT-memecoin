@@ -66,7 +66,7 @@ try:
 except Exception:
     _curve = None
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 LEDGER_PATH = os.path.join(HOME, "mimic_ledger.json")
 LANE = "mimic"
 CHAIN = "solana"

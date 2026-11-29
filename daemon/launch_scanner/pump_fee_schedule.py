@@ -74,21 +74,35 @@ from daemon.launch_scanner import pump_fees as _pf
 
 PumpFeesError = _pf.PumpFeesError
 
+# Canonical Solana program IDs / mints (Phase 2): the single source
+# of truth is daemon/solana_ids.py — never redefine these literals
+# here (Batch 6, N9: this file used to restate the PumpSwap program,
+# the pump program, the wSOL mint and the USDC mint as literals).
+try:
+    from daemon import solana_ids as _solana_ids
+except ImportError:  # bare-file import without the repo root on path
+    import sys as _sys
+    _root = os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__))))
+    if _root not in _sys.path:
+        _sys.path.insert(0, _root)
+    from daemon import solana_ids as _solana_ids
+
 # ---------------------------------------------------------------------
 # Documentary constants (program ids / mints from the published IDLs
 # and SDKs - not secrets).
 
 PUMP_FEES_PROGRAM = _pf.PUMP_FEES_PROGRAM
-PUMP_AMM_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
-PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+PUMP_AMM_PROGRAM = _solana_ids.PUMPSWAP_PROGRAM_ID
+PUMP_PROGRAM = _solana_ids.PUMP_PROGRAM_ID
 
 SOL_LIKE_QUOTE_MINTS = frozenset({
-    "11111111111111111111111111111111",              # default pubkey
-    "So11111111111111111111111111111111111111112",  # native mint (both)
+    _solana_ids.SYSTEM_PROGRAM_ID,  # default pubkey
+    _solana_ids.WSOL_MINT,          # native mint (both)
 })
 
 STABLE_QUOTE_MINTS = frozenset({
-    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
+    _solana_ids.USDC_MINT,  # USDC
 })
 
 QUOTE_SOL = "sol"

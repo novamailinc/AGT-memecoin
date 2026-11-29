@@ -14,7 +14,7 @@ import os
 import time
 import urllib.request
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 HISTORY_PATH = os.path.join(HOME, "holder_history.json")
 # Max age of history per mint: 30 min (launch window relevance)
 MAX_AGE_SEC = 30 * 60

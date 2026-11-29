@@ -17,7 +17,7 @@ import json
 import os
 import time
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 JOURNAL_PATH = os.path.join(HOME, "launch_scanner", "tap_journal.jsonl")
 POSITIONS_PATH = os.path.join(HOME, "degen_positions.json")
 MAX_LINES = 10000

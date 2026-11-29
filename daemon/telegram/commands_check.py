@@ -48,7 +48,7 @@ _LANES = [
 
 
 def _home():
-    return os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+    return os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 
 
 def _fmt_ts(ts):

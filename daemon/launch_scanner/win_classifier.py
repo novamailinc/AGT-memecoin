@@ -29,11 +29,16 @@ Feature set (v2 — journaled going forward, see OrderRequest.features):
 """
 
 import json
+import hashlib
+import logging
 import math
 import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+
+logger = logging.getLogger(
+    "forex_agent.daemon.launch_scanner.win_classifier")
 
 try:
     import numpy as np
@@ -47,6 +52,26 @@ except ImportError:
 HOME = Path(os.environ.get("FOREX_AGENT_HOME", str(Path.home() / ".forex-agent")))
 FILLS_PATH = HOME / "data" / "memecoin" / "fills.jsonl"
 MODEL_PATH = HOME / "launch_scanner" / "win_classifier.json"
+
+# Model integrity (Batch 6, N11): MODEL_PATH keeps its legacy
+# ".json" name but has always held pickle bytes, and load() used to
+# unpickle with no check — a restored, corrupted, or replaced model
+# file executed arbitrary code on load. save() now writes the pickle
+# beside a SHA-256 sidecar ("<path>.sha256"); load() verifies the
+# digest BEFORE unpickling and refuses anything unsigned, corrupt,
+# or mismatched (returns an untrained classifier, never raises).
+# The digest defeats corruption and replacement-via-backup; it does
+# not defeat an attacker who already controls the operator home and
+# can recompute the digest, and it is documented as such. There is
+# NO auto-migration for legacy unsigned files: an unsigned file
+# cannot be proven untampered, so it is refused and the operator
+# retrains from the fills journal (the supported path) instead of
+# executing an unverified blob. A JSON model was considered and
+# rejected: to_dict() serializes only scalar metadata, not the
+# calibrated sklearn estimator, so a JSON migration would have to
+# re-derive calibration internals and risk silently changing
+# predictions; hash-verified pickle keeps behavior identical.
+_MODEL_HASH_SUFFIX = ".sha256"
 
 # v1 feature names (always available from fills journal)
 V1_FEATURES = [
@@ -253,23 +278,64 @@ class WinClassifier:
         }
 
     def save(self, path=None):
+        """Persist the trained classifier + SHA-256 sidecar, atomically.
+
+        The pickle bytes and their digest are each written via
+        tmp+rename so a crash cannot leave a half-written model
+        beside a digest for the other half. Both files are 0600."""
         import pickle
         p = Path(path) if path else MODEL_PATH
         p.parent.mkdir(parents=True, exist_ok=True)
-        with open(p, "wb") as f:
-            pickle.dump(self, f)
-        try:
-            os.chmod(p, 0o600)
-        except Exception:
-            pass
+        blob = pickle.dumps(self)
+        _write_atomic(p, blob)
+        _write_atomic(_hash_path(p),
+                      hashlib.sha256(blob).hexdigest().encode("ascii"))
 
     @classmethod
     def load(cls, path=None):
+        """Load a hash-verified model, or an untrained classifier.
+
+        The digest is checked BEFORE any unpickling: a missing
+        sidecar, a digest mismatch, an unreadable file, or an
+        unpicklable/wrong-type payload all return an untrained
+        classifier (logged, never raised, never executed)."""
         import pickle
         p = Path(path) if path else MODEL_PATH
         try:
-            with open(p, "rb") as f:
-                obj = pickle.load(f)
+            digest = _hash_path(p).read_text(
+                encoding="ascii").strip()
+            blob = p.read_bytes()
+            if hashlib.sha256(blob).hexdigest() != digest:
+                logger.warning(
+                    "win_classifier model digest mismatch for %s: "
+                    "refusing to load (tampered or corrupt)", p)
+                return cls()
+            obj = pickle.loads(blob)
             return obj if isinstance(obj, cls) else cls()
-        except Exception:
+        except FileNotFoundError:
             return cls()
+        except Exception as exc:
+            logger.warning(
+                "win_classifier model refused for %s: %s",
+                p, type(exc).__name__)
+            return cls()
+
+
+def _hash_path(path):
+    """Sidecar path holding the SHA-256 hex digest of a model file."""
+    return Path(str(path) + _MODEL_HASH_SUFFIX)
+
+
+def _write_atomic(path, data):
+    """Write bytes via tmp+rename (fsync + 0600). Never partial."""
+    path = Path(path)
+    tmp = path.with_name("%s.tmp.%d" % (path.name, os.getpid()))
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except Exception:
+        pass

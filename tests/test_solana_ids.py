@@ -119,6 +119,23 @@ from daemon.launch_scanner import logstream as LS
 check("logstream.WSOL_MINT is wSOL",
       LS.WSOL_MINT == S.WSOL_MINT)
 
+# -- Batch 6, N9: the last two literal restatements ---------------
+from daemon.launch_scanner import demo_fill as DF
+check("demo_fill._TOKEN_PROGRAMS is the canonical pair, imported",
+      DF._TOKEN_PROGRAMS
+      == (S.TOKEN_PROGRAM_ID, S.TOKEN2022_PROGRAM_ID))
+
+from daemon.launch_scanner import pump_fee_schedule as PFS
+check("pump_fee_schedule PUMP_PROGRAM is canonical",
+      PFS.PUMP_PROGRAM == S.PUMP_PROGRAM_ID)
+check("pump_fee_schedule PUMP_AMM_PROGRAM is canonical",
+      PFS.PUMP_AMM_PROGRAM == S.PUMPSWAP_PROGRAM_ID)
+check("pump_fee_schedule SOL_LIKE set is system + wSOL, canonical",
+      PFS.SOL_LIKE_QUOTE_MINTS
+      == frozenset({S.SYSTEM_PROGRAM_ID, S.WSOL_MINT}))
+check("pump_fee_schedule STABLE set is USDC, canonical",
+      PFS.STABLE_QUOTE_MINTS == frozenset({S.USDC_MINT}))
+
 from broker.memecoin.execution import tx as TX
 from broker.memecoin.execution import mainnet_executor as ME
 from broker.memecoin import adapter as ADAP
@@ -132,6 +149,13 @@ check("adapter SOL_MINT is wSOL",
 # -- repo-wide scan: the wrong values must be gone ------------------
 WRONG_T2022 = "TokenzQdBNbLQZWM1GjTbvYDbPknHBzqALDFpHHFmDWd"
 WSOL_AS_USDC = re.compile(r'WSOL_MINT\s*=\s*"EPjFWdd5')
+# Files allowed to hold the wrong-ID needle: they assert AGAINST it.
+# This file, and the phone-bundle drift test (same needle, same job).
+_NEEDLE_FILES = {
+    os.path.realpath(__file__),
+    os.path.realpath(os.path.join(
+        REPO, "tests", "test_phone_bundle_drift.py")),
+}
 hits_wrong = []
 hits_wsol_usdc = []
 for root, dirs, files in os.walk(REPO):
@@ -144,8 +168,8 @@ for root, dirs, files in os.walk(REPO):
         # realpath: the suite may itself be reached via a symlink
         # (e.g. run-test-suites --dir with a symlinked tree), so
         # compare resolved paths, not the spelling used to invoke it.
-        if os.path.realpath(path) == os.path.realpath(__file__):
-            continue  # the needle itself lives in this test file
+        if os.path.realpath(path) in _NEEDLE_FILES:
+            continue  # the needle itself lives in these test files
         try:
             with open(path, "r", encoding="utf-8",
                       errors="replace") as fh:
@@ -164,6 +188,30 @@ check("USDC mint is never again labelled WSOL_MINT",
       not hits_wsol_usdc)
 if hits_wsol_usdc:
     print("  still present in: %s" % ", ".join(hits_wsol_usdc))
+
+# -- Batch 6, N9: no canonical literal restated in demo_fill /
+# pump_fee_schedule — the values above must arrive by import, so a
+# future constant change cannot silently strand a stale copy.
+CANONICAL_LITERALS = {
+    S.TOKEN_PROGRAM_ID, S.TOKEN2022_PROGRAM_ID, S.WSOL_MINT,
+    S.USDC_MINT, S.PUMP_PROGRAM_ID, S.PUMPSWAP_PROGRAM_ID,
+    S.SYSTEM_PROGRAM_ID,
+}
+N9_FILES = ["daemon/launch_scanner/demo_fill.py",
+            "daemon/launch_scanner/pump_fee_schedule.py"]
+n9_hits = []
+for rel in N9_FILES:
+    path = os.path.join(REPO, rel)
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    for lit in CANONICAL_LITERALS:
+        if lit in text:
+            n9_hits.append("%s restates %s" % (rel, lit[:12] + "..."))
+check("no canonical ID/mint literal restated in demo_fill.py or "
+      "pump_fee_schedule.py (import from daemon/solana_ids.py)",
+      not n9_hits)
+if n9_hits:
+    print("  still present: %s" % "; ".join(n9_hits))
 
 print("\n%d checks, %d failed" % (total[0], len(fails)))
 if fails:

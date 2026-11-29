@@ -90,7 +90,7 @@ logger = logging.getLogger("forex_agent.daemon.launch_scanner.instant_safety")
 _UA = {"Content-Type": "application/json", "User-Agent": "Mozilla/5.0",
        "Connection": "close"}
 
-_HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+_HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 
 
 def _shared_guard():

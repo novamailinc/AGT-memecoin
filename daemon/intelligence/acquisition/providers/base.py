@@ -388,8 +388,15 @@ def http_json_rpc(url, method, params, timeout=12, _opener=None):
     _last_429.meta = None  # evidence belongs to THIS request only
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method,
                        "params": params}).encode()
+    # Connection: close on every request: urllib keep-alive reuse
+    # gets truncated bodies through the egress path, while
+    # close-per-request works (2026-09-23 multichain finding; every
+    # urllib call site must send it). Batch 6, N12 moved the last
+    # raw logstream fetch onto this transport, so the header lives
+    # here now instead of in the removed logstream branch.
     req = urllib.request.Request(url, data=body,
-                                 headers={"Content-Type": "application/json"})
+                                 headers={"Content-Type": "application/json",
+                                          "Connection": "close"})
     opener = _opener or urllib.request.urlopen
     try:
         with opener(req, timeout=timeout) as resp:

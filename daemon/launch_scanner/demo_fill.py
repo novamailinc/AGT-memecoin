@@ -36,6 +36,19 @@ try:
 except Exception:  # pragma: no cover
     _DEPS = False
 
+# Canonical Solana program IDs (Phase 2): the single source of truth
+# is daemon/solana_ids.py — never redefine these literals here
+# (Batch 6, N9: _TOKEN_PROGRAMS used to restate both program IDs).
+try:
+    from daemon import solana_ids as _solana_ids
+except ImportError:  # bare-file import without the repo root on path
+    import sys as _sys
+    _root = os.path.dirname(os.path.dirname(
+        os.path.dirname(os.path.abspath(__file__))))
+    if _root not in _sys.path:
+        _sys.path.insert(0, _root)
+    from daemon import solana_ids as _solana_ids
+
 LAMPORTS = 1_000_000_000
 EXECUTION_SOURCE = "jupiter_quote_sim"
 
@@ -575,7 +588,8 @@ def mode_enabled():
     return os.environ.get("AGT_EXECUTION_MODE") == EXECUTION_SOURCE
 
 
-_TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb")
+_TOKEN_PROGRAMS = (_solana_ids.TOKEN_PROGRAM_ID,
+                   _solana_ids.TOKEN2022_PROGRAM_ID)
 _DEC_CACHE = {}
 
 

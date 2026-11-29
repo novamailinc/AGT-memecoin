@@ -66,7 +66,7 @@ except Exception:  # pragma: no cover
     except Exception:  # pragma: no cover
         _trials = None  # type: ignore
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 LEDGER_PATH = os.path.join(HOME, "paper_live_ledger.json")
 GRAD_SELECT_LEDGER_PATH = os.path.join(HOME, "grad_select_ledger.json")
 LANE = "paper_live"

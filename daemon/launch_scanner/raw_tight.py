@@ -122,7 +122,7 @@ def _note_feed_health(feed, now):
         except Exception:
             pass
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 LEDGER_PATH = os.path.join(HOME, "raw_tight_ledger.json")
 LANE = "raw_tight"
 CHAIN = "solana"

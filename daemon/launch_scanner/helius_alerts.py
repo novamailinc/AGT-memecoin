@@ -9,16 +9,27 @@ self-audit reads the file and surfaces an active spike as a
 problem, so a flap is caught within minutes instead of surfacing
 as a two-day entry drought.
 
-Telegram: notify_telegram() pings the user through the existing
-legacy-telegram send.py CLI (subprocess, 20s timeout). It is
-best-effort ONLY — failures are logged and swallowed; the alert
-file is the durable record and the self-audit is the backstop.
-The watch script notifies only on the transition into active, so
-an ongoing spike does not spam a message every 5 minutes.
+Telegram: notify_telegram() pings the user through an env-configured
+send.py CLI when one is configured (HELIUS_ALERT_TELEGRAM_SEND), else
+through the daemon's own Telegram token file (the same credential the
+trader card-senders use). It is best-effort ONLY — failures are logged
+and swallowed; the alert file is the durable record and the self-audit
+is the backstop. The watch script notifies only on the transition into
+active, so an ongoing spike does not spam a message every 5 minutes.
 
 Delivery choice (per the build brief): alert file + loud log +
 self-audit read is the primary channel; Telegram is the fast ping.
 No raw key material anywhere in this module.
+
+Portability (Batch 6, N7): the send.py path used to be hardcoded to
+the original dev VM, which does not exist on AGT or any other host,
+so the CLI leg always failed there and only the token fallback
+delivered. The path is now env-configured and optional: with no
+HELIUS_ALERT_TELEGRAM_SEND (or one naming a file that does not
+exist) the CLI leg is skipped and the daemon-token fallback sends
+directly. The rest of the deployment sends the same way (daemon
+token file + api.telegram.org), so the alert no longer depends on
+a host-specific script path.
 """
 from __future__ import annotations
 
@@ -44,8 +55,22 @@ logger = logging.getLogger(
     "forex_agent.daemon.launch_scanner.helius_alerts")
 
 ALERT_FILE = "helius_429_alert.json"
-TELEGRAM_SEND = ("/home/hatch/workspace/custom-connectors/"
-                 "custom.legacy-telegram/bin/send.py")
+
+
+def _telegram_send_script() -> Optional[str]:
+    """Env-configured Telegram send.py CLI, or None.
+
+    HELIUS_ALERT_TELEGRAM_SEND names the script; it is used only
+    when the file actually exists. No default path: the old
+    hardcoded dev-VM path does not exist on AGT or any other host,
+    and a missing script must skip the CLI leg, not fail the alert
+    (the daemon-token fallback below is the delivery path)."""
+    candidate = os.environ.get("HELIUS_ALERT_TELEGRAM_SEND") or ""
+    if candidate and os.path.isfile(candidate):
+        return candidate
+    return None
+
+
 DEFAULT_CHAT_ID = "6883056760"  # user's Telegram chat (not secret)
 THRESHOLD = 5        # more than 5 429s ...
 WINDOW_S = 600.0     # ... in 10 minutes = a spike
@@ -149,27 +174,31 @@ def _send_via_daemon_token(text: str, chat_id: str,
 
 
 def notify_telegram(text: str, chat_id: Optional[str] = None) -> bool:
-    """Best-effort Telegram ping: vault send.py CLI first, then
-    the daemon's own token file as fallback.
+    """Best-effort Telegram ping: env-configured send.py CLI first
+    (only when one is configured and exists), then the daemon's own
+    token file as fallback.
 
     Returns True on delivery. Never raises; failures are logged
     (the alert file is the durable record)."""
     cid = chat_id or os.environ.get("HELIUS_ALERT_CHAT_ID") \
         or DEFAULT_CHAT_ID
-    try:
-        proc = subprocess.run(
-            [sys.executable, TELEGRAM_SEND, "--chat-id", cid,
-             "--text", text],
-            capture_output=True, text=True, timeout=20)
-        if proc.returncode == 0:
-            return True
-        logger.warning("helius alert telegram failed rc=%s: %s",
-                       proc.returncode, (proc.stdout or "")[:200])
-    except Exception as exc:
-        logger.warning("helius alert telegram error: %s",
-                       type(exc).__name__)
-    # Fallback: the vault path 404s (stale token, or a
-    # path-segment surrogate the proxy never swaps — same
-    # failure class as the Helius query-param 401). The
-    # daemon's token file is the working credential.
+    send_script = _telegram_send_script()
+    if send_script is not None:
+        try:
+            proc = subprocess.run(
+                [sys.executable, send_script, "--chat-id", cid,
+                 "--text", text],
+                capture_output=True, text=True, timeout=20)
+            if proc.returncode == 0:
+                return True
+            logger.warning("helius alert telegram failed rc=%s: %s",
+                           proc.returncode, (proc.stdout or "")[:200])
+        except Exception as exc:
+            logger.warning("helius alert telegram error: %s",
+                           type(exc).__name__)
+    # Fallback: the send.py leg is unconfigured, missing, or its
+    # vault path 404s (stale token, or a path-segment surrogate the
+    # proxy never swaps — same failure class as the Helius
+    # query-param 401). The daemon's token file is the working
+    # credential.
     return _send_via_daemon_token(text, cid, _home())

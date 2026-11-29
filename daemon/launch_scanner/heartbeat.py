@@ -32,7 +32,7 @@ import json
 import os
 import time
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 HEARTBEAT_PATH = os.path.join(HOME, "run", "heartbeat.json")
 
 BEAT_INTERVAL_S = 2.0    # the user's ordered cadence

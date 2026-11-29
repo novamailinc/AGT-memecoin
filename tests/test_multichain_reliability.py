@@ -90,28 +90,31 @@ class ConnectionCloseHeaderTest(unittest.TestCase):
         lowered = {k.lower(): v for k, v in captured["headers"].items()}
         self.assertEqual(lowered.get("connection"), "close")
 
-    def test_logstream_rpc_sends_connection_close(self):
-        from daemon.launch_scanner import logstream
+    def test_router_rpc_sends_connection_close(self):
+        # Batch 6, N12: logstream's raw urllib fetch (the old home
+        # of this assertion) is deleted — all reads route through
+        # the central router. The Connection: close property now
+        # lives in the router transport (providers.base.http_json_rpc)
+        # and is asserted there instead.
+        from daemon.intelligence.acquisition.providers.base import (
+            http_json_rpc)
         captured = {}
 
         class FakeResp:
             def __enter__(self): return self
             def __exit__(self, *a): return False
-            def read(self):
-                return json.dumps({"result": []}).encode()
+            def read(self): return json.dumps({"result": []}).encode()
 
-        import urllib.request
-
-        def fake_urlopen(req, timeout=None):
+        def fake_opener(req, timeout=None):
             captured["headers"] = dict(req.header_items())
             return FakeResp()
 
-        ls = logstream.LogStream.__new__(logstream.LogStream)
-        ls._http_rpc_urls = ["https://example.invalid/rpc"]
-        ls._rpc_health = {"https://example.invalid/rpc": 1.0}
-        ls._rpc_active = "https://example.invalid/rpc"
-        with patch.object(urllib.request, "urlopen", fake_urlopen):
-            ls._http_rpc("getSlot", [])
+        status, body, error_kind, _retry = http_json_rpc(
+            "https://example.invalid/rpc", "getSlot", [],
+            _opener=fake_opener)
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {"result": []})
+        self.assertIsNone(error_kind)
         lowered = {k.lower(): v for k, v in captured["headers"].items()}
         self.assertEqual(lowered.get("connection"), "close")
 

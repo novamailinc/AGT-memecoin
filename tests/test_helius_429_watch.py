@@ -209,17 +209,24 @@ class _FakeResp:
 
 
 def test_notify_telegram_daemon_token_fallback():
-    """notify_telegram: vault send.py first, daemon token fallback.
+    """notify_telegram: env-configured send.py first, daemon token fallback.
 
-    The vault send.py path 404s in production (stale token or an
-    unswapped path-segment surrogate); the fallback must deliver
-    through the daemon's own token file, and stay silent (False)
-    when both paths fail. No network: fake subprocess + urlopen.
+    The send.py CLI leg is env-gated (Batch 6, N7): it runs only
+    when HELIUS_ALERT_TELEGRAM_SEND names an existing script. With
+    no script configured the fallback must deliver through the
+    daemon's own token file, and stay silent (False) when both
+    paths fail. No network: fake subprocess + urlopen.
     """
     with _Ctx() as ctx:
         import subprocess as _sp
         real_run = _sp.run
         real_open = urllib.request.urlopen
+        old_send = os.environ.get("HELIUS_ALERT_TELEGRAM_SEND")
+        # A dummy script file so the env-gated CLI leg is exercised.
+        dummy_send = os.path.join(ctx.home, "send.py")
+        with open(dummy_send, "w") as fh:
+            fh.write("# dummy send.py for tests\n")
+        os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = dummy_send
         try:
             calls = {}
 
@@ -268,9 +275,31 @@ def test_notify_telegram_daemon_token_fallback():
             check("notify: fallback carries the chat id",
                   b"6883056760" in (calls.get("data") or b""))
 
+            # 2b. No send.py configured at all: the CLI leg is
+            # skipped (subprocess never runs) and the fallback
+            # still delivers. This is the AGT path: no host
+            # script exists there.
+            os.environ.pop("HELIUS_ALERT_TELEGRAM_SEND", None)
+            calls.clear()
+
+            def fake_run_must_not_run(*a, **k):
+                raise AssertionError("CLI leg ran with no script set")
+
+            _sp.run = fake_run_must_not_run
+            urllib.request.urlopen = fake_open_ok
+            check("notify: unconfigured send.py skips the CLI leg "
+                  "and delivers via fallback",
+                  alerts.notify_telegram("spike test") is True)
+            check("notify: unconfigured send.py still posts to "
+                  "api.telegram.org",
+                  (calls.get("url") or "").startswith(
+                      "https://api.telegram.org/botFAKE-TOKEN-123/"))
+
             # 3. send.py fails + no token file: False.
+            os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = dummy_send
             os.remove(os.path.join(ctx.home, "telegram", "bot_token"))
             calls.clear()
+            _sp.run = fake_run_fail
             check("notify: no token file returns False",
                   alerts.notify_telegram("spike test") is False)
 
@@ -285,6 +314,45 @@ def test_notify_telegram_daemon_token_fallback():
         finally:
             _sp.run = real_run
             urllib.request.urlopen = real_open
+            if old_send is None:
+                os.environ.pop("HELIUS_ALERT_TELEGRAM_SEND", None)
+            else:
+                os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = old_send
+
+
+def test_telegram_send_script_resolution():
+    """_telegram_send_script: env-configured only, existing file only.
+
+    No env var, an empty value, or a path naming a missing file all
+    resolve to None (the CLI leg is skipped); an existing file is
+    returned verbatim. No hardcoded dev-VM path is ever returned."""
+    old = os.environ.get("HELIUS_ALERT_TELEGRAM_SEND")
+    try:
+        os.environ.pop("HELIUS_ALERT_TELEGRAM_SEND", None)
+        check("send-script: unset env resolves to None",
+              alerts._telegram_send_script() is None)
+        os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = ""
+        check("send-script: empty env resolves to None",
+              alerts._telegram_send_script() is None)
+        os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = (
+            "/definitely/not/a/real/send.py")
+        check("send-script: missing file resolves to None",
+              alerts._telegram_send_script() is None)
+        with tempfile.NamedTemporaryFile(
+                "w", suffix=".py", delete=False) as fh:
+            fh.write("# dummy\n")
+            real_path = fh.name
+        try:
+            os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = real_path
+            check("send-script: existing file is returned",
+                  alerts._telegram_send_script() == real_path)
+        finally:
+            os.unlink(real_path)
+    finally:
+        if old is None:
+            os.environ.pop("HELIUS_ALERT_TELEGRAM_SEND", None)
+        else:
+            os.environ["HELIUS_ALERT_TELEGRAM_SEND"] = old
 
 
 def test_home_default_is_the_current_users_not_the_dev_vm():
@@ -368,6 +436,7 @@ def main():
     test_smartmoney_shed_makes_zero_http_attempts()
     test_alert_file_active_and_quiet()
     test_notify_telegram_daemon_token_fallback()
+    test_telegram_send_script_resolution()
     test_home_default_is_the_current_users_not_the_dev_vm()
     test_watch_script_transitions_and_audit_reads()
     print()

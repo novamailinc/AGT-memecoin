@@ -31,7 +31,7 @@ import json
 import os
 import time
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 SPARK_STATE_FILE = os.path.join(HOME, "spark_signals.json")
 
 # Ignition window: 30s - 3min. Younger = still in sniper chaos,

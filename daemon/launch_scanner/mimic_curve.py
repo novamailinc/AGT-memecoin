@@ -30,7 +30,7 @@ import urllib.request
 
 logger = logging.getLogger("forex_agent.daemon.launch_scanner.mimic_curve")
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 
 # Canonical Solana program IDs / mints (Phase 2): the single source
 # of truth is daemon/solana_ids.py — never redefine these literals.

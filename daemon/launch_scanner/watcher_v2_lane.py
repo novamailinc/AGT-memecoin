@@ -29,7 +29,7 @@ import time
 _HOME = os.path.dirname(os.path.abspath(__file__))
 _WATCHER_PY = os.path.join(_HOME, "watcher_lane.py")
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 LEDGER_PATH = os.path.join(HOME, "watcher_v2_ledger.json")
 LANE = "watcher_v2"
 LEG_A_TARGET = 1.5  # THE v2 change: bank half at 1.5x, not 2x

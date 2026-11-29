@@ -1598,7 +1598,12 @@ class EarlyAlertCardTest(unittest.TestCase):
 
 
 class LogstreamRpcFailoverTest(unittest.TestCase):
-    """Multi-RPC failover for the logstream's transaction fetches."""
+    """Logstream reads route through the central router (Batch 6, N12).
+
+    The old raw-urllib failover branch is deleted: explicit
+    http_rpc/http_rpcs constructor arguments are recorded for
+    introspection only and never dialed. Failover, budgets, and
+    attribution all live in routine.call now."""
 
     def _ls(self, urls):
         from daemon.launch_scanner import logstream
@@ -1631,36 +1636,50 @@ class LogstreamRpcFailoverTest(unittest.TestCase):
         from daemon.launch_scanner import logstream
         ls = logstream.LogStream(http_rpc="https://custom.example/rpc")
         self.assertEqual(ls._http_rpc_urls, ["https://custom.example/rpc"])
+        # Recorded only: the URL is never dialed directly.
+        self.assertTrue(ls._central_rpc)
 
-    def test_failover_to_second_url(self):
-        import urllib.error
+    def test_explicit_urls_route_through_router(self):
+        from daemon.intelligence.acquisition import routine
         from daemon.launch_scanner import logstream
         ls = self._ls(["https://dead.example", "https://live.example"])
         seen = []
 
-        def fake_urlopen(req, timeout=None):
-            seen.append(req.full_url)
-            if "dead" in req.full_url:
-                raise urllib.error.URLError("boom")
-            return self._ok_resp({"ok": True})
+        def fake_call(method, params, **kwargs):
+            seen.append((method, params))
+            return {"result": {"ok": True}, "decision_usable": True,
+                    "provider": "alchemy", "kind": "ok"}
 
-        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
-            res = ls._http_rpc("getTransaction", ["sig"])
+        def must_not_run(*a, **k):
+            raise AssertionError("raw urlopen ran: non-central branch")
+
+        with patch.object(routine, "call", side_effect=fake_call):
+            with patch("urllib.request.urlopen", side_effect=must_not_run):
+                res = ls._http_rpc("getTransaction", ["sig"])
         self.assertEqual(res, {"ok": True})
-        self.assertTrue(any("dead" in u for u in seen))
-        self.assertTrue(any("live" in u for u in seen))
-        # Dead endpoint penalized; live one becomes healthiest and active.
-        self.assertEqual(ls.rpc_urls[0], "https://live.example")
-        self.assertEqual(ls._rpc_active, "https://live.example")
+        self.assertEqual(seen, [("getTransaction", ["sig"])])
+        # The explicit pool is still recorded, only not used.
+        self.assertEqual(ls._http_rpc_urls,
+                         ["https://dead.example", "https://live.example"])
 
-    def test_all_endpoints_fail_returns_none(self):
-        import urllib.error
+    def test_router_refusal_returns_none(self):
+        from daemon.intelligence.acquisition import routine
         ls = self._ls(["https://dead1.example", "https://dead2.example"])
+        with patch.object(
+                routine, "call",
+                return_value={"result": {"slot": 1},
+                              "decision_usable": False,
+                              "provider": "alchemy", "kind": "ok"}):
+            with patch.object(ls, "_note_rpc_failure") as noted:
+                res = ls._http_rpc("getTransaction", ["sig"])
+        self.assertIsNone(res)
+        noted.assert_not_called()
 
-        def fake_urlopen(req, timeout=None):
-            raise urllib.error.URLError("down")
-
-        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+    def test_router_exception_returns_none_never_raises(self):
+        from daemon.intelligence.acquisition import routine
+        ls = self._ls(["https://dead.example"])
+        with patch.object(routine, "call",
+                          side_effect=RuntimeError("router down")):
             with patch.object(ls, "_note_rpc_failure") as noted:
                 res = ls._http_rpc("getTransaction", ["sig"])
         self.assertIsNone(res)

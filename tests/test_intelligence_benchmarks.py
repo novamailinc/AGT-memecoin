@@ -475,9 +475,25 @@ check("backfill router-mediated: one bound event, unrelated recorded row refused
 # --------------------------------------------------------------------------
 # full suite smoke: JSON-serialisable, provenance everywhere, fake hosts
 # --------------------------------------------------------------------------
+# Batch 6 env-leak guard: snapshot the process environment before the
+# suite runs. The benchmark must pass its fake keys explicitly (seeded
+# scratch homes), never by writing os.environ — a key the suite
+# injects would leak into the calling process and any later test.
+_env_before_suite = dict(os.environ)
 report = B.run_phase10_suite(
     REPO, calls_route=20, calls_router=5, calls_adapter=10,
     pipeline_events=20, wss_messages=20, backfill_runs=2)
+check("suite: process environment unchanged after the run "
+      "(no fake keys leaked into os.environ)",
+      dict(os.environ) == _env_before_suite)
+check("suite: no fake ALCHEMY_API_KEY left in the environment",
+      os.environ.get("ALCHEMY_API_KEY") is None
+      or _env_before_suite.get("ALCHEMY_API_KEY")
+      == os.environ.get("ALCHEMY_API_KEY"))
+check("suite: no fake CHAINSTACK_ENDPOINT left in the environment",
+      os.environ.get("CHAINSTACK_ENDPOINT") is None
+      or _env_before_suite.get("CHAINSTACK_ENDPOINT")
+      == os.environ.get("CHAINSTACK_ENDPOINT"))
 try:
     json.dumps(report, default=str)
     serialisable = True

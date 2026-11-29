@@ -1048,6 +1048,31 @@ with tempfile.TemporaryDirectory() as tmp:
             except OSError:
                 pass
 
+# ---------------- no dev-VM paths anywhere in daemon/ ----------------
+# Batch 6, N7/(p): the roster assertion above only proves the
+# supervisor argv is clean. The alert module used to hardcode the
+# dev-VM Telegram script path, and twenty daemon modules defaulted
+# FOREX_AGENT_HOME to the dev-VM home. Scan every daemon .py file:
+# no "/home/hatch" literal may survive anywhere in daemon/.
+_daemon_hits = []
+for _root, _dirs, _files in os.walk(os.path.join(REPO, "daemon")):
+    _dirs[:] = [d for d in _dirs if d != "__pycache__"]
+    for _fn in _files:
+        if not _fn.endswith(".py"):
+            continue
+        _path = os.path.join(_root, _fn)
+        try:
+            with open(_path, encoding="utf-8", errors="replace") as fh:
+                _text = fh.read()
+        except OSError:
+            continue
+        if "/home/hatch" in _text:
+            _daemon_hits.append(os.path.relpath(_path, REPO))
+check("portability: no /home/hatch literal survives in daemon/",
+      not _daemon_hits)
+if _daemon_hits:
+    print("  still present in: %s" % ", ".join(_daemon_hits))
+
 # ---------------- backup job runs backup + verify ----------------
 _backup = next(j for j in SCHED.JOBS if j["id"] == "forex-backup-hourly")
 check("scheduler: backup job runs backup, then backup_verify "

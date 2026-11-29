@@ -53,7 +53,7 @@ except Exception:  # pragma: no cover - script-style import path
     except Exception:
         _sources = None  # type: ignore
 
-HOME = os.environ.get("FOREX_AGENT_HOME", "/home/hatch/.forex-agent")
+HOME = os.environ.get("FOREX_AGENT_HOME") or os.path.join(os.path.expanduser("~"), ".forex-agent")
 TAPE_PATH = os.path.join(HOME, "live_tape.json")
 BUS_PATH = os.path.join(HOME, "launch_scanner", "signal_bus.jsonl")
 

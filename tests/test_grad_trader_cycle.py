@@ -1,6 +1,6 @@
 """UNEXECUTED DRAFT. Tests for daemon/grad_trader_cycle (R1/R2 wiring of scripts/grad-select-trader) with a FAKE engine. No ledger beyond temp files, no
 network, no child process. Two in-process worker threads (daemon=True) are started by G46 and G49 only; on a join timeout the run aborts at once (os._exit) without restoring monkeypatches. Script style: PASS/FAIL lines and a FAILS count. NOT covered: the running trader process, threads, kill/restart."""
-import fcntl, json, os, re, sys, tempfile, types
+import fcntl, json, os, re, sys, tempfile, time, types
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from daemon import grad_cycle as GC
 from daemon import grad_trader_cycle as T
@@ -141,6 +141,13 @@ _stub = types.SimpleNamespace(gates_enabled=lambda: True, max_daily_loss_usd=lam
 _had = getattr(_LS, "paper_account", None); _had_m = sys.modules.get("daemon.launch_scanner.paper_account")
 _LS.paper_account = _stub; sys.modules["daemon.launch_scanner.paper_account"] = _stub
 os.environ["PAPER_ACCOUNT_ENABLED"] = "1"
+# N5 (Phase 3 Wave 2): the mandatory guard now also refuses entries
+# unless intelligence is usable, so give the guard a fresh ok
+# runtime status in the scratch home for the G31 expectations.
+os.environ["FOREX_AGENT_HOME"] = TMP
+os.makedirs(os.path.join(TMP, "intelligence"), exist_ok=True)
+with open(os.path.join(TMP, "intelligence", "status.json"), "w") as _sfh:
+    json.dump({"v": 1, "ts": time.time(), "state": "ok"}, _sfh)
 try:
     os.environ.pop(GC.ENV_FLAG, None)
     r_off = EG.mandatory_entry_refusal("lane_fault")

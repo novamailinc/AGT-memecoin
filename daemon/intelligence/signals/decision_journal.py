@@ -55,10 +55,17 @@ class CorruptJournalError(Exception):
 
 
 def default_db_path():
+    # Canonical fusion journal name (Phase 3 Wave 2, item D): the
+    # intelligence runtime opens the journal as "fusion_shadow.db"
+    # (daemon/intelligence/runtime.py build_runtime) and the backup
+    # verifier asserts that name. The old default
+    # "fusion_decisions.db" is not read anywhere live (only explicit
+    # paths in tests), so there is exactly one default now; pass an
+    # explicit path to DecisionJournal() to open a different file.
     home = os.environ.get("FOREX_AGENT_HOME") \
         or os.path.expanduser("~/.forex-agent")
     return os.path.join(home, "intelligence",
-                        "fusion_decisions.db")
+                        "fusion_shadow.db")
 
 
 class DecisionJournal(object):

@@ -19,7 +19,117 @@ Contract:
     engine: trade-size, simultaneous positions, token exposure, slippage,
     price impact, failed attempts and data age are separate open items.
 """
+import logging
 import os
+
+logger = logging.getLogger("forex_agent.daemon.launch_scanner.entry_guard")
+
+# -- global degraded / no-trade state (Phase 3 Wave 2, N5) ------------
+# The intelligence runtime's DEGRADED signal, consumed here via
+# daemon.intelligence.runtime.intelligence_usable(home), is a HARD
+# BLOCK on entries: when intelligence is not usable (missing, stale,
+# unconfigured, degraded, store error, or unreadable) every lane is
+# refused fail-closed. This lives in mandatory_entry_refusal, the one
+# choke point every lane's entry path traverses (grad x3, ceo,
+# momentum, mirror, tranche, tranche_protect, watcher all call it
+# before any debit), so no lane can bypass it. It is separate from,
+# and on top of, the opt-in env-gated provider-health gate in
+# paper_account (default OFF, unchanged by this change).
+#
+# CONSEQUENCE BY DESIGN: with no INTELLIGENCE_STREAMS configured the
+# daemon reports "unconfigured" and intelligence_usable fails, so on
+# a deployment without streams configured this block refuses ALL
+# entries. That is the intended fail-closed behaviour, not a bug: do
+# not soften it without a reviewed change and an owner decision.
+INTEL_DIRNAME = "intelligence"
+INTEL_STATE_FILE = "entry_block_state.json"
+INTEL_TRANSITIONS_FILE = "entry_block_transitions.jsonl"
+
+
+def _agent_home():
+    """Operator home, resolved per call (tests rebind the env var)."""
+    return os.environ.get("FOREX_AGENT_HOME") or os.path.expanduser(
+        "~/.forex-agent")
+
+
+def _intelligence_state(home):
+    """(state, reason) for the global degraded / no-trade block.
+
+    Fail closed: any failure consulting the runtime is
+    ("unavailable", <detail>) and the caller refuses the entry."""
+    try:
+        from daemon.intelligence.runtime import (
+            intelligence_usable as _usable)
+        ok, reason = _usable(home)
+    except Exception as exc:
+        return ("unavailable",
+                "intelligence_status_unavailable:%s"
+                % type(exc).__name__)
+    if ok:
+        return "ok", reason
+    if reason == "no_status":
+        return "missing", reason
+    if reason == "stale_status":
+        return "stale", reason
+    if reason.startswith("state_"):
+        return reason[len("state_"):], reason
+    return "not_usable", reason
+
+
+def _record_intelligence_transition(home, state, reason, now=None):
+    """Append one journal entry per change of the entry-block state.
+
+    Entry: {"ts", "before", "after", "reason"} in
+    <home>/intelligence/entry_block_transitions.jsonl, deduplicated
+    via the durable last-state file entry_block_state.json, so
+    repeated checks in the same state write nothing. Best effort: a
+    journal write failure is logged and never changes the gate
+    decision (the gate does not depend on the journal). Returns the
+    entry dict, or None when nothing changed / the write failed."""
+    import json
+    import time
+    now = time.time() if now is None else now
+    try:
+        d = os.path.join(home, INTEL_DIRNAME)
+        os.makedirs(d, exist_ok=True)
+        state_path = os.path.join(d, INTEL_STATE_FILE)
+        before = "unknown"
+        try:
+            with open(state_path) as fh:
+                before = json.load(fh).get("state") or "unknown"
+        except (OSError, ValueError):
+            before = "unknown"
+        if before == state:
+            return None
+        entry = {"ts": now, "before": before, "after": state,
+                 "reason": reason}
+        with open(os.path.join(d, INTEL_TRANSITIONS_FILE), "a") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+        tmp = "%s.tmp.%d" % (state_path, os.getpid())
+        with open(tmp, "w") as fh:
+            json.dump({"state": state, "reason": reason, "ts": now},
+                      fh, sort_keys=True)
+        os.replace(tmp, state_path)
+        return entry
+    except Exception:
+        logger.warning("intelligence transition journal write failed",
+                       exc_info=True)
+        return None
+
+
+def intelligence_entry_refusal(home=None, now=None):
+    """N5 hard block: None when intelligence is usable, else a reason.
+
+    Every transition into/out of the blocked state is journaled (see
+    _record_intelligence_transition). Any error consulting the runtime
+    refuses the entry fail-closed."""
+    home = home or _agent_home()
+    state, reason = _intelligence_state(home)
+    _record_intelligence_transition(home, state, reason, now=now)
+    if state == "ok":
+        return None
+    return ("intelligence not usable (%s); entries blocked fail-closed "
+            "(global degraded / no-trade state)" % reason)
 
 
 def mandatory_entry_refusal(lane):
@@ -49,6 +159,13 @@ def mandatory_entry_refusal(lane):
     if unset:
         return ("mandatory entry guard: no owner-approved limit for %s; "
                 "entries blocked fail-closed" % ", ".join(unset))
+    # Global degraded / no-trade state (N5, Phase 3 Wave 2): the
+    # intelligence runtime must be usable or no lane enters. This is
+    # a hard block on top of the capital limits above, and on top of
+    # the separate opt-in provider-health gate in paper_account.
+    _why_intel = intelligence_entry_refusal()
+    if _why_intel:
+        return "mandatory entry guard: " + _why_intel
     # Commit-time cycle fault check (R1). Flag off: nothing below runs. Flag on: a registered lane with an unresolved fault refuses, and a broken
     # import refuses (fail closed). Fault files only; no ledger lock is taken here (the caller already holds the lane ledger lock).
     if os.environ.get("AGT_GRAD_CYCLE_ENABLED") == "1":

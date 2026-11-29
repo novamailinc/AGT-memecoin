@@ -4,9 +4,15 @@ gates are on with every mandatory limit set, so such tests run with gates on
 and generous TEST-FIXTURE limits (not owner values) and with marks supplied
 for open positions. The marks are at-cost and flat; this helper must NOT be
 used by tests whose subject is marks trust, staleness, exposure, drawdown or
-daily-loss: those build their own adversarial marks and limits. Nothing here
-is importable from production code."""
-import os, time
+daily-loss: those build their own adversarial marks and limits. Since
+Phase 3 Wave 2 the mandatory entry guard also refuses entries unless
+intelligence is usable (N5), so this fixture additionally writes a fresh
+ok runtime status into the fixture home (mark_intelligence_usable): the
+fixture represents a healthy deployment whose intelligence runtime is
+running. Tests whose subject IS the degraded / no-trade block build
+their own status (or none) and must not call set_env/install. Nothing
+here is importable from production code."""
+import json, os, time
 
 LIMITS = {"PAPER_ACCOUNT_GATES_ENABLED": "1",
           "PAPER_ACCOUNT_MAX_DAILY_LOSS_USD": "1000000",
@@ -19,8 +25,28 @@ LIMITS = {"PAPER_ACCOUNT_GATES_ENABLED": "1",
           "PAPER_ACCOUNT_MAX_TOKEN_EXPOSURE_USD": "1000000"}
 
 
+def mark_intelligence_usable(home=None):
+    """TEST FIXTURE ONLY: write a fresh ok intelligence runtime status
+    into the fixture home, so the N5 global degraded / no-trade block
+    in the mandatory entry guard lets entries through. No-op when no
+    home is configured (never touches the real operator home). Call
+    after (re-)setting FOREX_AGENT_HOME; set_env() calls it."""
+    home = home or os.environ.get("FOREX_AGENT_HOME")
+    if not home:
+        return None
+    d = os.path.join(home, "intelligence")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, "status.json")
+    with open(path, "w") as fh:
+        json.dump({"v": 1, "ts": time.time(), "state": "ok"}, fh)
+    return path
+
+
 def set_env():
     os.environ.update(LIMITS)
+    # Healthy-deployment fixture: intelligence usable (see module
+    # docstring). No-op when FOREX_AGENT_HOME is unset.
+    mark_intelligence_usable()
 
 
 def at_cost_marks(pa):

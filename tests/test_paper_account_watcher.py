@@ -108,6 +108,7 @@ def _reset_lane():
 def _reset_account(start="2"):
     os.environ["FOREX_AGENT_HOME"] = tempfile.mkdtemp(
         prefix="paper-watcher-home-")
+    _gfb.mark_intelligence_usable()  # N5 fixture: fresh ok runtime status
     os.environ["PAPER_ACCOUNT_START"] = start
     importlib.reload(PA)
 

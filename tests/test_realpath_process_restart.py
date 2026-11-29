@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -61,6 +62,15 @@ print('THIRD PROCESS RESTART AND DEDUP PASSED')
 class ExternalProcessAcceptance(unittest.TestCase):
     def test_acquisition_account_exit_memory_across_interpreters(self):
         with tempfile.TemporaryDirectory(prefix='external-realpath-') as home:
+            # N5 (Phase 3 Wave 2): the mandatory entry guard refuses
+            # entries unless intelligence is usable, so the fixture
+            # home needs a fresh ok runtime status or the watcher
+            # entry in the first subprocess never opens.
+            os.makedirs(os.path.join(home, "intelligence"), exist_ok=True)
+            with open(os.path.join(home, "intelligence",
+                                   "status.json"), "w") as _sfh:
+                json.dump({"v": 1, "ts": time.time(), "state": "ok"},
+                          _sfh)
             env = dict(os.environ, FOREX_AGENT_HOME=home,
                        AGT_REALPATH_TEST_HOME=home,
                        AGT_REALPATH_CHECKPOINT='1',

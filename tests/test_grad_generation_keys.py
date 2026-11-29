@@ -79,6 +79,13 @@ def tape():
 
 def fresh(start="10", max_age="60", impact="2.0"):
     h = tempfile.mkdtemp(prefix="smoke-home-"); os.environ["FOREX_AGENT_HOME"] = h
+    # N5 (Phase 3 Wave 2): the mandatory entry guard refuses entries
+    # unless intelligence is usable, so each fresh fixture home needs
+    # a fresh ok runtime status or no lane entry below ever opens.
+    import json as _js
+    os.makedirs(os.path.join(h, "intelligence"), exist_ok=True)
+    with open(os.path.join(h, "intelligence", "status.json"), "w") as _sfh:
+        _js.dump({"v": 1, "ts": time.time(), "state": "ok"}, _sfh)
     for k in list(os.environ):
         if k.startswith("PAPER_ACCOUNT"): os.environ.pop(k)
     os.environ["PAPER_ACCOUNT_ENABLED"] = "1"; os.environ["PAPER_ACCOUNT_START"] = start

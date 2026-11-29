@@ -24,6 +24,7 @@ import tests._guard_fixture as _gfb; _gfb.block_network()  # no network in tests
 TMPD = tempfile.mkdtemp(prefix="paper-grad-test-")
 os.environ["FOREX_AGENT_HOME"] = tempfile.mkdtemp(
     prefix="paper-grad-home-")
+_gfb.mark_intelligence_usable()  # N5 fixture: fresh ok runtime status
 
 import daemon.launch_scanner.grad as G
 import daemon.launch_scanner.paper_account as PA
@@ -102,6 +103,7 @@ def _fresh(price=0.00007):
     # the first section after a freeze. Sections are independent (each
     # captures its own cash baseline), so a full reset is compatible.
     os.environ["FOREX_AGENT_HOME"] = tempfile.mkdtemp(prefix="paper-grad-home-")
+    _gfb.mark_intelligence_usable()  # N5 fixture: fresh ok runtime status
     importlib.reload(PA)
     if os.path.exists(G.LEDGER_PATH):
         os.remove(G.LEDGER_PATH)

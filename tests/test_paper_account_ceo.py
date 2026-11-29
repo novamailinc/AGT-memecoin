@@ -29,6 +29,7 @@ import tests._guard_fixture as _gfb; _gfb.block_network()  # no network in tests
 TMPD = tempfile.mkdtemp(prefix="paper-ceo-test-")
 os.environ["FOREX_AGENT_HOME"] = tempfile.mkdtemp(
     prefix="paper-ceo-home-")
+_gfb.mark_intelligence_usable()  # N5 fixture: fresh ok runtime status
 os.environ["PAPER_ACCOUNT_ENABLED"] = "1"
 os.environ["PAPER_ACCOUNT_GATES_ENABLED"] = "1"  # TEST FIXTURE (mandatory-guard edit): not owner values
 os.environ["PAPER_ACCOUNT_MAX_DAILY_LOSS_USD"] = "1000"
@@ -155,6 +156,7 @@ def _journal_credit_op(op_id):
 def _reset_account(start="2"):
     home = tempfile.mkdtemp(prefix="paper-ceo-home-")
     os.environ["FOREX_AGENT_HOME"] = home
+    _gfb.mark_intelligence_usable()  # N5 fixture: fresh ok runtime status
     os.environ["PAPER_ACCOUNT_START"] = start
     import importlib
     importlib.reload(PA)

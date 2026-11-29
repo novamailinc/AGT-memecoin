@@ -222,6 +222,7 @@ import importlib.util  # noqa: E402
 # paper account not enabled". Fixture values only, NOT owner values; the
 # starting balance is large so the regime stakes ($12.50/$25/$37.50) fit.
 os.environ["FOREX_AGENT_HOME"] = tempfile.mkdtemp(prefix="regime-home-")
+_gfb.mark_intelligence_usable()  # N5 fixture: fresh ok runtime status
 os.environ["PAPER_ACCOUNT_START"] = "1000"  # TEST-FIXTURE value
 os.environ["PAPER_ACCOUNT_ENABLED"] = "1"
 for _k, _v in {"PAPER_ACCOUNT_GATES_ENABLED": "1", "PAPER_ACCOUNT_MAX_DAILY_LOSS_USD": "100000",

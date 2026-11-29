@@ -750,6 +750,28 @@ def assess_mint(decoded, curve_pda=None):
     if decoded.get("validation_status") == "unknown":
         return {"fails": [], "flags": ["mint could not be decoded"],
                 "verdict": "unknown"}
+    if decoded.get("validation_status") == "unverified":
+        # Fail closed (Phase 2 (f)/N6): an unverified decode means an
+        # unknown or unparsed Token-2022 extension (or a truncated
+        # TLV tail) may be present, so the mint's full extension
+        # surface is not known. Such a mint must never assess "pass":
+        # "unknown" refuses entry the same way a hard fail does in
+        # every consumer, while naming the unverified cause.
+        names = decoded.get("extension_names") or []
+        unknown = [n for n in names
+                   if str(n).startswith("unknown_extension_")]
+        unparsed = [e.get("type_name") for e in
+                    (decoded.get("extensions") or [])
+                    if isinstance(e, dict) and not e.get("parsed_fields")]
+        if unknown:
+            detail = "unknown Token-2022 extension(s): %s" % (
+                ", ".join(sorted(set(str(n) for n in unknown))),)
+        elif unparsed:
+            detail = "unparsed Token-2022 extension(s): %s" % (
+                ", ".join(sorted(set(str(n) for n in unparsed))),)
+        else:
+            detail = "mint validation unverified (decode incomplete)"
+        return {"fails": [], "flags": [detail], "verdict": "unknown"}
 
     mint_auth = decoded.get("mint_authority")
     if mint_auth:

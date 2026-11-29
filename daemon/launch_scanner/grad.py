@@ -1125,18 +1125,47 @@ def _ei_recover():
         return "entry-intent recovery failed (%r); entries blocked fail-closed" % (_e,)
 
 
+def _observe_fusion_shadow(cand, result):
+    """Shadow-only fusion observation (Phase 3 Wave 2, (k)): run the
+    fusion engine on the same candidate the lane saw and journal the
+    fusion verdict alongside the lane's decision. Journal-only; the
+    returned `result` is handed back untouched, so the lane decision
+    cannot change. Never raises."""
+    try:
+        opened = bool(result[0]) if isinstance(result, tuple) \
+            and len(result) > 0 else False
+        reason = str(result[1]) if isinstance(result, tuple) \
+            and len(result) > 1 else ""
+        try:
+            from daemon.launch_scanner import fusion_shadow as _fs
+        except ImportError:
+            import fusion_shadow as _fs
+        mint = ""
+        if isinstance(cand, dict):
+            mint = str(cand.get("mint") or "")
+        _fs.observe_candidate(mint, LANE,
+                              "allow" if opened else "refuse", reason,
+                              evidence=cand)
+    except Exception:
+        pass
+
+
 def consider_candidate(cand, now=None):
     """Decide one graduation candidate. Returns (opened, reason,
     final): final=True means never reconsider this mint (entered,
     hard-gated, or already traded); final=False means a transient
     block (caps full, safety unknown, no quote yet) — the scan loop
     keeps it on the watchlist while its pool is in the age window.
-    Never raises."""
+    Never raises. A shadow fusion verdict is journaled alongside
+    the decision (see _observe_fusion_shadow); it never changes it.
+    """
     try:
-        return _consider_candidate(cand, now)
+        result = _consider_candidate(cand, now)
     except Exception as e:
         logger.warning("grad consider_candidate failed: %s", e)
         return False, "grad error: %s" % e, False
+    _observe_fusion_shadow(cand, result)
+    return result
 
 
 def _consider_candidate(cand, now):

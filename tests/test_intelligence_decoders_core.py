@@ -638,6 +638,67 @@ check("assess undecodable mint unknown",
       ["verdict"] == "unknown")
 
 # ---------------------------------------------------------------------
+# token_decoder — assess_mint unknown-extension fail-closed
+# (Phase 3 Wave 2, Phase 2 (f)/N6). A mint whose ONLY anomaly is an
+# unknown/unparsed extension must never assess "pass".
+# ---------------------------------------------------------------------
+def _assess_unverified(extension_names, extensions, mint_auth=None,
+                       freeze_auth=None):
+    return TD.assess_mint({
+        "account_kind": "mint", "validation_status": "unverified",
+        "mint_authority": mint_auth, "freeze_authority": freeze_auth,
+        "extension_names": extension_names, "extensions": extensions})
+
+
+check("assess unknown extension only never passes",
+      _assess_unverified(
+          ["unknown_extension_99"],
+          [{"type_name": "unknown_extension_99", "fields": {},
+            "parsed_fields": False}])["verdict"] == "unknown")
+check("assess unknown extension plus otherwise clean mint never passes",
+      _assess_unverified(
+          ["unknown_extension_99"],
+          [{"type_name": "unknown_extension_99", "fields": {},
+            "parsed_fields": False}])
+      == {"fails": [],
+          "flags": ["unknown Token-2022 extension(s): "
+                    "unknown_extension_99"],
+          "verdict": "unknown"})
+check("assess unknown extension names the extension",
+      "unknown_extension_99" in _assess_unverified(
+          ["unknown_extension_99"],
+          [{"type_name": "unknown_extension_99", "fields": {},
+            "parsed_fields": False}])["flags"][0])
+check("assess unknown extension plus mint authority still unknown",
+      _assess_unverified(
+          ["unknown_extension_99"],
+          [{"type_name": "unknown_extension_99", "fields": {},
+            "parsed_fields": False}],
+          mint_auth="abc")["verdict"] == "unknown")
+check("assess unparsed known extension never passes",
+      _assess_unverified(
+          ["transferFeeConfig"],
+          [{"type_name": "transferFeeConfig", "fields": {},
+            "parsed_fields": False}])["verdict"] == "unknown")
+check("assess fully clean mint still passes",
+      TD.assess_mint({
+          "account_kind": "mint", "validation_status": "verified",
+          "mint_authority": None, "freeze_authority": None,
+          "extension_names": [], "extensions": []})
+      == {"fails": [], "flags": [], "verdict": "pass"})
+# End to end: raw Token-2022 mint bytes carrying ONLY an unknown
+# TLV extension decode "unverified" and must never assess "pass".
+_raw_unknown = bytearray(174)
+_raw_unknown[165] = 1  # AccountType mint
+struct.pack_into("<HH", _raw_unknown, 166, 99, 4)
+_dec_unknown = TD.decode_mint(bytes(_raw_unknown),
+                              owner=TD.TOKEN_2022_PROGRAM_ID)
+check("decode unknown-extension mint is unverified and never passes",
+      _dec_unknown["validation_status"] == "unverified"
+      and _dec_unknown["extension_names"] == ["unknown_extension_99"]
+      and TD.assess_mint(_dec_unknown)["verdict"] == "unknown")
+
+# ---------------------------------------------------------------------
 # token_decoder — parsed-form key normalisation
 # ---------------------------------------------------------------------
 check("snake case dict converts nested camelCase",

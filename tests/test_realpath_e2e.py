@@ -53,6 +53,12 @@ os.makedirs(TMPD, exist_ok=True)
 os.environ["FOREX_AGENT_HOME"] = HOME
 os.environ["PAPER_ACCOUNT_ENABLED"] = "1"
 os.environ["PAPER_ACCOUNT_START"] = "10"
+# N5 (Phase 3 Wave 2): the mandatory entry guard refuses entries
+# unless intelligence is usable, so the fixture home needs a fresh
+# ok runtime status or the watcher entry below never opens.
+os.makedirs(os.path.join(HOME, "intelligence"), exist_ok=True)
+with open(os.path.join(HOME, "intelligence", "status.json"), "w") as _sfh:
+    json.dump({"v": 1, "ts": time.time(), "state": "ok"}, _sfh)
 
 from daemon.launch_scanner import signal_bus as BUS          # noqa: E402
 from daemon.launch_scanner import watcher_lane as W          # noqa: E402

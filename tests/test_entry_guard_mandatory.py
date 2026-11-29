@@ -1,8 +1,15 @@
 """Targeted test: mandatory_entry_refusal binds the PAPER_ACCOUNT_ENABLED branch and
 each fail-closed branch, with a positive control. Script style (PASS/FAIL, exit code)."""
-import os, sys
+import os, sys, json, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("FOREX_AGENT_HOME", __import__("tempfile").mkdtemp(prefix="eg-home-"))
+# N5 (Phase 3 Wave 2): the mandatory guard now also refuses entries
+# unless intelligence is usable, so the positive control needs a
+# fresh ok runtime status in this scratch home.
+_home = os.environ["FOREX_AGENT_HOME"]
+os.makedirs(os.path.join(_home, "intelligence"), exist_ok=True)
+with open(os.path.join(_home, "intelligence", "status.json"), "w") as _fh:
+    json.dump({"v": 1, "ts": time.time(), "state": "ok"}, _fh)
 from daemon.launch_scanner import entry_guard as eg
 from daemon.launch_scanner import paper_account as pa
 

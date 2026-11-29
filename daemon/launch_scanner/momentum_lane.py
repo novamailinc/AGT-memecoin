@@ -1131,17 +1131,45 @@ def _skip(mint, why, final):
     return False, why, final
 
 
+def _observe_fusion_shadow(cand, result):
+    """Shadow-only fusion observation (Phase 3 Wave 2, (k)): run the
+    fusion engine on the same candidate the lane saw and journal the
+    fusion verdict alongside the lane's decision. Journal-only; the
+    returned `result` is handed back untouched, so the lane decision
+    cannot change. Never raises."""
+    try:
+        opened = bool(result[0]) if isinstance(result, tuple) \
+            and len(result) > 0 else False
+        reason = str(result[1]) if isinstance(result, tuple) \
+            and len(result) > 1 else ""
+        try:
+            from daemon.launch_scanner import fusion_shadow as _fs
+        except ImportError:
+            import fusion_shadow as _fs
+        mint = ""
+        if isinstance(cand, dict):
+            mint = str(cand.get("mint") or "")
+        _fs.observe_candidate(mint, LANE,
+                              "allow" if opened else "refuse", reason,
+                              evidence=cand)
+    except Exception:
+        pass
+
+
 def consider_candidate(cand, now=None):
     """Decide one momentum-feed candidate (a MomentumScanner.qualify
     runner dict). Returns (opened, reason, final): final=True means
     never reconsider this mint (entered, hard-gated, vetoed, or
     already traded); final=False means a transient block. Never
-    raises."""
+    raises. A shadow fusion verdict is journaled alongside the
+    decision (see _observe_fusion_shadow); it never changes it."""
     try:
-        return _consider_candidate(cand, now)
+        result = _consider_candidate(cand, now)
     except Exception as e:
         logger.warning("momentum consider_candidate failed: %s", e)
         return False, "momentum error: %s" % e, False
+    _observe_fusion_shadow(cand, result)
+    return result
 
 
 def _entry_notional():

@@ -87,7 +87,10 @@ touches, custodies, or prices real funds.
 
 Env knobs (all optional; defaults are conservative engineering
 defaults chosen for a $10 demo, flagged here as agent-chosen):
-  PAPER_ACCOUNT_START          starting cash (default 10.00)
+  PAPER_ACCOUNT_START          starting cash: explicit env override
+                               wins; else the owner-approved
+                               demo_starting_balance_usd in
+                               daemon/owner_config; else 10.00
   PAPER_ACCOUNT_LANE_CAP       max simultaneous open cost basis
                                per lane (default: no cap)
   PAPER_ACCOUNT_MARK_TTL_S     max age of an accepted mark
@@ -146,8 +149,66 @@ def _env_f(name: str, default: Optional[float]) -> Optional[float]:
         return default
 
 
+def _owner_start_balance() -> Optional[float]:
+    """Owner-approved simulated starting capital from
+    daemon/owner_config (demo_starting_balance_usd, set by Zenas
+    2026-11-28 for build-time testing), or None when unset,
+    unreadable, or invalid. stored_state() distinguishes unset
+    from present-but-invalid so an invalid value is never mistaken
+    for unset; both cases fall through to DEFAULT_START below
+    (with a warning when a value is present but unusable), they
+    never invent a number. The extra finiteness check guards a
+    hand-edited file: _pos_float accepts inf, which must never
+    become a starting balance."""
+    try:
+        from daemon import owner_config  # noqa: PLC0415
+        state, value = owner_config.stored_state(
+            "demo_starting_balance_usd")
+    except Exception:
+        return None
+    if state == "ok":
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            v = float("nan")
+        if v > 0 and v == v and v != float("inf"):
+            return v
+        logger.warning("paper_account: owner demo_starting_balance_usd=%r "
+                       "is not a finite positive amount; using default %s",
+                       value, DEFAULT_START)
+        return None
+    if state == "invalid":
+        logger.warning("paper_account: owner demo_starting_balance_usd is "
+                       "present but invalid; using default %s",
+                       DEFAULT_START)
+    return None
+
+
 def start_balance() -> float:
-    return _env_f("PAPER_ACCOUNT_START", DEFAULT_START)
+    """Simulated starting capital for a fresh paper account.
+    Resolution order: (1) explicit PAPER_ACCOUNT_START env override
+    (tests/tuning) wins when valid; an invalid env value warns and
+    falls through instead of masking the owner value. (2) the
+    owner-approved demo_starting_balance_usd in daemon/owner_config.
+    (3) DEFAULT_START (10.00).
+
+    Unlike the Stage 2 gate thresholds, an unset owner value does
+    NOT refuse fail-closed here: a starting balance is initial
+    simulated capital, not a safety limit, and refusing would brick
+    first-run account creation in every home with no owner config
+    set. DEFAULT_START is itself the owner-approved $10 example
+    (2026-11-22) and equals the configured 10.0, so the fallback
+    changes no visible balance. The balance is simulated only;
+    this never touches live execution, trade sizing
+    (trade_amount_usd is a separate key), or the qualification
+    gates, and it does not start the deferred 30-day demo."""
+    env_v = _env_f("PAPER_ACCOUNT_START", None)
+    if env_v is not None:
+        return env_v
+    owner_v = _owner_start_balance()
+    if owner_v is not None:
+        return owner_v
+    return DEFAULT_START
 
 
 def lane_cap() -> Optional[float]:
@@ -609,13 +670,16 @@ def _provider_health_refusal() -> Optional[str]:
 
 def _new_ledger() -> Dict[str, Any]:
     now = time.time()
+    # One evaluation: start_balance() reads live config, so cash,
+    # cash_spendable and start_balance must agree exactly.
+    _sb = start_balance()
     return {
         "account_id": uuid.uuid4().hex,
         "created_ts": now,
         "seq": 0,
-        "start_balance": start_balance(),
-        "cash": start_balance(),
-        "cash_spendable": start_balance(),
+        "start_balance": _sb,
+        "cash": _sb,
+        "cash_spendable": _sb,
         "cash_estimated": 0.0,
         # pos_id -> {lane, mint, qty, basis, entry_qty, entry_cost,
         #            reason, ts, status}: write-down register.

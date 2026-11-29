@@ -1,11 +1,14 @@
-"""Owner-config surface (request section 16): validated, INERT owner settings.
+"""Owner-config surface (request section 16): validated owner settings.
 
 The control room may read and set owner risk/config values through
-``/config`` and ``/config_set``. Every value stored here is INERT:
-nothing in this module activates trading, changes a threshold used by
-any runner, or arms anything. Wiring these values into execution is a
-later, separately approved step; until then they are recorded intent,
-not behavior.
+``/config`` and ``/config_set``. Every value stored here is INERT as
+far as this module goes: nothing in this module activates trading,
+changes a threshold used by any runner, or arms anything. Wiring a
+value into behavior is a later, separately approved step per key;
+demo_starting_balance_usd is the first such wired key, read by
+paper_account.start_balance() when a fresh paper account is created
+(simulated only, and it starts no demo run). Until a key's wiring
+lands, it is recorded intent, not behavior.
 
 Setting a value is always a two-step confirmed action (the same
 single-use, expiring confirm flow as every other mutation), and
@@ -70,7 +73,7 @@ def _trading_mode(v: Any) -> str:
 # is refused outright.
 KEY_SPEC: Dict[str, Tuple[Callable[[Any], Any], str]] = {
     "trade_amount_usd": (_pos_float, "exact per-trade size in USD (enforced at the account debit when set)"),
-    "demo_starting_balance_usd": (_pos_float, "simulated starting capital (inert)"),
+    "demo_starting_balance_usd": (_pos_float, "simulated starting capital, read by paper_account.start_balance() when a fresh paper account is created (simulated only; never live)"),
     "max_simultaneous_trades": (_pos_int, "open-TRADE (lot) ceiling, every open lot/pending/hold counts, enforced by the account gate"),
     "max_price_impact_pct": (_pos_float, "max Jupiter quote price impact in percent for demo execution; mandatory, entries refuse when unset"),
     "max_data_age_s": (_pos_float, "max age in seconds of market data (marks) accepted for entries; tightens the mark TTL, enforced by the account gate"),
@@ -234,7 +237,11 @@ def render() -> str:
              "entry gates when the owner enables those gates "
              "(PAPER_ACCOUNT_GATES_ENABLED=1); an unset gate limit "
              "blocks entries fail-closed. Every other key is saved but "
-             "INACTIVE until its enforcement wiring is added." % _eks]
+             "INACTIVE until its enforcement wiring is added, except "
+             "demo_starting_balance_usd, which paper_account."
+             "start_balance() reads when a fresh paper account is "
+             "created (simulated only; an unset value falls back to "
+             "the $10.00 default)." % _eks]
     for key in sorted(KEY_SPEC):
         marker = ("%r" % (cur[key],)) if key in cur else "(unset)"
         lines.append("  %s: %s - %s" % (key, marker, KEY_SPEC[key][1]))

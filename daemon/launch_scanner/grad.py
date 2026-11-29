@@ -175,6 +175,18 @@ except Exception:
     except Exception:
         _cover = None  # type: ignore
 
+# Exit timing measurement (Phase 3 Wave 2 Batch 8, item 5,
+# section 8): fail-soft import — a missing module leaves exit
+# behaviour byte-identical (closes simply carry no exit_timing
+# field; the exit-side fusion journal lookup is skipped).
+try:
+    from daemon.launch_scanner import exit_timing as _exit_timing
+except Exception:
+    try:
+        import exit_timing as _exit_timing  # type: ignore
+    except Exception:
+        _exit_timing = None  # type: ignore
+
 # Declared vendor fallback chains (advanced build, piece 4,
 # 2026-11-21): fail-soft import — a missing module leaves exit
 # behaviour byte-identical. JOURNAL-ONLY: _poll_exits stamps
@@ -1718,6 +1730,77 @@ def _exit_cap():
     return _EXIT_IMPACT_CAP_PCT, "fallback_unset_or_invalid"
 
 
+# LIMIT-EXIT PROMOTION (Phase 3 Wave 2 Batch 8, item 2, section 8):
+# the limit model's time-stop / trailing triggers and the cover
+# layer's CUT_COVER become a second exit trigger ONLY behind this
+# flag. Default OFF: with the flag off the ladder behaves exactly
+# as before (the model and cover stay journal-only). Read per poll
+# (no caching) so tests and operators can toggle without reload.
+def _limit_exits_enabled():
+    try:
+        return str(os.environ.get("AGT_LIMIT_EXIT_ENABLED", "0")) \
+            .strip().lower() in ("1", "true", "yes", "on")
+    except Exception:
+        return False
+
+
+# LIQUIDITY EMERGENCY EXIT (Phase 3 Wave 2 Batch 8, item 3,
+# section 8): the exit quote's two PROVEN liquidity-failure
+# reasons. Only these two DemoSkip reasons trigger the emergency
+# exit; any other failure (executor error, stale FX, fee cap,
+# tx failure, ...) keeps the existing pending behavior, and a
+# generic broker error without a structured reason is NOT a
+# proven no-route (it records as "executor_error" and stays
+# pending -- see tests/test_grad_demo_exec.py section C).
+_LIQUIDITY_EXIT_REASONS = {
+    "no_route": "liquidity_exit_no_route",
+    "price_impact_over_cap": "liquidity_exit_impact_over_cap",
+}
+
+
+def _liquidity_exit_reason(pos):
+    """Emergency-exit reason for this position, or None.
+
+    Reads the DemoSkip reason the last _demo_sell recorded on
+    pos["pending_exit"]["why"] and maps ONLY the two proven
+    liquidity-failure reasons to their exit reason. Never
+    raises."""
+    try:
+        pe = (pos or {}).get("pending_exit") or {}
+        why = pe.get("why") if isinstance(pe, dict) else None
+        if isinstance(why, str):
+            return _LIQUIDITY_EXIT_REASONS.get(why)
+        return None
+    except Exception:
+        return None
+
+
+def _liquidity_emergency_price(pos):
+    """(last_real_price, last_quote_ts) for a liquidity emergency
+    exit, mirroring the F2 doctrine: the last real observed price
+    from the per-eval quote journal, guarded by F2's own dust and
+    upside bounds (a last price below 10% of entry is dust, above
+    50x is a bad print -- neither is worth exiting at, so the
+    position keeps waiting). (0.0, 0.0) when there is no usable
+    last real price. Never raises."""
+    try:
+        if _f2 is None:
+            return 0.0, 0.0
+        last_px, last_ts = _f2.last_real_quote(pos)
+        if last_px <= 0 or last_ts <= 0:
+            return 0.0, 0.0
+        entry = float(pos.get("entry_price") or 0)
+        if entry <= 0:
+            return 0.0, 0.0
+        min_mult = getattr(_f2, "F2_MIN_LAST_MULT", 0.10)
+        max_mult = getattr(_f2, "F2_MAX_LAST_MULT", 50.0)
+        if last_px < min_mult * entry or last_px > max_mult * entry:
+            return 0.0, 0.0
+        return last_px, last_ts
+    except Exception:
+        return 0.0, 0.0
+
+
 def _fill_key(pos, key):
     _fk = "%s:exit:%s:%s" % (LANE, pos["mint"], key)
     if pos.get("tranche_credit") and pos.get("pa_pos_id"):
@@ -2422,6 +2505,15 @@ def _close_leg(pos, leg_key, exit_price, reason, pkind=None, receipt_kind=None):
             pos["pending_exit"] = {"leg": leg_key, "why": "legacy_unreconciled_buyback", "ts": time.time()}
         logger.error("grad %s: leg %s exit BLOCKED: legacy unreconciled buyback (operator resolution required)", str(pos.get("mint") or "?")[:16], leg_key)
         return 0.0
+    # EXIT TIMING (Batch 8, item 5): the ladder has decided to sell
+    # this leg -- stamp the decision time. A sale that then stays
+    # pending is re-stamped on retry, so the close carries the LAST
+    # decision that produced it.
+    if _exit_timing is not None:
+        try:
+            _exit_timing.stamp_decision(pos)
+        except Exception:
+            pass
     leg_tokens = _leg_qty(pos, leg_key)
     _sim = (pos.get("execution") or {}).get("source") == "jupiter_quote_sim"
     _jfs_l = _journaled_fills(pos) if _sim else {}
@@ -2442,29 +2534,57 @@ def _close_leg(pos, leg_key, exit_price, reason, pkind=None, receipt_kind=None):
             pkind = receipt_kind
         _r = _demo_sell(pos, leg_tokens, leg_key, meta={"reason": reason, "kind": _pkind(reason, pkind), "legs": [leg_key], "ts": time.time()})
         if _r is None:
-            return 0.0
-        _fill, _cap, _src = _r
-        pos.pop("pending_exit", None)
-        _kind = _pkind(reason, pkind)
-        filled_exit, gross, gas_out = _fill["price_usd"], _fill["gross_usd"], _fill["fee_usd"]
-        _st = _sim_settle(pos, leg_key, leg_tokens, _fill, replayed=(_jf is not None))
-        if _st is None:
-            return 0.0
-        gross, gas_out, filled_exit = _st["gross"], _st["fee"], _st["price"]
-        _ckind = _st["kind"] if _st["receipt"] else _kind
-        if _st["receipt"]:
-            _kind = _ckind or (_pk.UNKNOWN if _pk is not None else None)
-        net = gross - gas_out
-        if not _credit_st(pos, leg_key, leg_tokens, _st, _ckind):
-            return 0.0   # account side not applied: the leg stays PENDING and replays the journaled fill
-        leg.update(done=True, exit_price=filled_exit, realized_usd=round(net, 6),
-                   exit_reason=reason, exit_price_kind=_kind, fill_gross=round(_st["fill_gross"], 6), fill_price=_st["fill_price"],
+            _liq_reason = _liquidity_exit_reason(pos)
+            if _liq_reason is None:
+                return 0.0
+            # LIQUIDITY EMERGENCY EXIT (Batch 8, item 3): the exit
+            # quote proved no executable route / impact over cap,
+            # so re-quoting cannot fill. Exit this leg at the last
+            # real observed price via the honest model tail below,
+            # mirroring the F2 doctrine. The sim path is not
+            # retried; the pending marker is cleared (the leg is
+            # being sold, not waiting). No usable last real price
+            # keeps the pending behavior above.
+            _lrp, _lts = _liquidity_emergency_price(pos)
+            if _lrp <= 0:
+                return 0.0
+            if _exit_timing is not None:
+                try:
+                    _exit_timing.stamp_signal(
+                        pos, "liquidity_quote", time.time(),
+                        {"reason": _liq_reason,
+                         "quote_reason": (pos.get("pending_exit")
+                                          or {}).get("why"),
+                         "last_real_price": _lrp,
+                         "last_quote_ts": _lts})
+                except Exception:
+                    pass
+            pos.pop("pending_exit", None)
+            exit_price = _lrp
+            reason = _liq_reason
+        else:
+            _fill, _cap, _src = _r
+            pos.pop("pending_exit", None)
+            _kind = _pkind(reason, pkind)
+            filled_exit, gross, gas_out = _fill["price_usd"], _fill["gross_usd"], _fill["fee_usd"]
+            _st = _sim_settle(pos, leg_key, leg_tokens, _fill, replayed=(_jf is not None))
+            if _st is None:
+                return 0.0
+            gross, gas_out, filled_exit = _st["gross"], _st["fee"], _st["price"]
+            _ckind = _st["kind"] if _st["receipt"] else _kind
+            if _st["receipt"]:
+                _kind = _ckind or (_pk.UNKNOWN if _pk is not None else None)
+            net = gross - gas_out
+            if not _credit_st(pos, leg_key, leg_tokens, _st, _ckind):
+                return 0.0   # account side not applied: the leg stays PENDING and replays the journaled fill
+            leg.update(done=True, exit_price=filled_exit, realized_usd=round(net, 6),
+                       exit_reason=reason, exit_price_kind=_kind, fill_gross=round(_st["fill_gross"], 6), fill_price=_st["fill_price"],
                    **({"exit_ts": _ots} if _ots else {}),
                    exit_execution={"source": _fill["execution_source"], "signature": _fill["signature"],
                                    "synthetic_signature": True, "effective_impact_cap_pct": _cap,
                                    "impact_cap_source": _src, "provenance": _fill["provenance"]})
-        pos["realized_usd"] = round(pos["realized_usd"] + net, 6)
-        return net
+            pos["realized_usd"] = round(pos["realized_usd"] + net, 6)
+            return net
     _rc = _tranche_receipt(pos, leg_key)
     if _rc is not None and _rc.get("proceeds") is not None and leg_tokens > 0:
         # crash replay: the account already holds this leg's credit; finish the lane side from the RECEIPT.
@@ -2695,6 +2815,13 @@ def _close_remaining(pos, exit_price, reason, pkind=None, receipt_kind=None):
         _spec = any(n.get("what") == "receipt_fill_money_mismatch" and n.get("key") == "twap_remainder" for n in (pos.get("recon_notes") or []))
         pos["pending_exit"] = {"leg": "remaining", "why": ("receipt_fill_money_mismatch" if _spec else "applied_credit_unreconciled"), "ts": time.time()}
         return 0.0   # structural refusal: a combined sale could sell an already-credited leg again
+    # EXIT TIMING (Batch 8, item 5): the ladder has decided to sell
+    # the remainder -- stamp the decision time (see _close_leg).
+    if _exit_timing is not None:
+        try:
+            _exit_timing.stamp_decision(pos)
+        except Exception:
+            pass
     if pos.get("twap") is not None:
         # TWAP positions never touch the ladder legs: close ONLY
         # the tokens the slices have not sold yet, as one exit.
@@ -2814,24 +2941,50 @@ def _close_remaining(pos, exit_price, reason, pkind=None, receipt_kind=None):
             pkind = receipt_kind
         _r = _demo_sell(pos, total_tokens, _rkey, meta={"reason": reason, "kind": _pkind(reason, pkind), "legs": list(open_legs), "ts": time.time()})
         if _r is None:
-            return 0.0
-        _fill, _cap, _src = _r
-        pos.pop("pending_exit", None)
-        if _only_legs is not None:
-            pos["pending_exit"] = _pend_unc
-        _kind = _pkind(reason, pkind)
-        filled_exit, gross, gas_out = _fill["price_usd"], _fill["gross_usd"], _fill["fee_usd"]
-        net = gross - gas_out
-        for key in open_legs:
-            leg = pos["legs"][key]
-            share = _leg_qty(pos, key) / total_tokens if total_tokens else 0
-            leg.update(done=True, exit_price=filled_exit, realized_usd=round(net * share, 6),
-                       exit_reason=reason, exit_price_kind=_kind, **({"exit_ts": _ots} if _ots else {}),
-                       exit_execution={"source": _fill["execution_source"], "signature": _fill["signature"],
-                                       "synthetic_signature": True, "effective_impact_cap_pct": _cap,
-                                       "impact_cap_source": _src, "provenance": _fill["provenance"]})
-        pos["realized_usd"] = round(pos["realized_usd"] + net, 6)
-        return net
+            _liq_reason = _liquidity_exit_reason(pos)
+            if _liq_reason is None:
+                return 0.0
+            # LIQUIDITY EMERGENCY EXIT (Batch 8, item 3): same
+            # doctrine as _close_leg above -- the exit quote proved
+            # no executable route / impact over cap, so the whole
+            # remainder exits at the last real observed price via
+            # the honest model tail below. No usable last real
+            # price keeps the pending behavior above.
+            _lrp, _lts = _liquidity_emergency_price(pos)
+            if _lrp <= 0:
+                return 0.0
+            if _exit_timing is not None:
+                try:
+                    _exit_timing.stamp_signal(
+                        pos, "liquidity_quote", time.time(),
+                        {"reason": _liq_reason,
+                         "quote_reason": (pos.get("pending_exit")
+                                          or {}).get("why"),
+                         "last_real_price": _lrp,
+                         "last_quote_ts": _lts})
+                except Exception:
+                    pass
+            pos.pop("pending_exit", None)
+            exit_price = _lrp
+            reason = _liq_reason
+        else:
+            _fill, _cap, _src = _r
+            pos.pop("pending_exit", None)
+            if _only_legs is not None:
+                pos["pending_exit"] = _pend_unc
+            _kind = _pkind(reason, pkind)
+            filled_exit, gross, gas_out = _fill["price_usd"], _fill["gross_usd"], _fill["fee_usd"]
+            net = gross - gas_out
+            for key in open_legs:
+                leg = pos["legs"][key]
+                share = _leg_qty(pos, key) / total_tokens if total_tokens else 0
+                leg.update(done=True, exit_price=filled_exit, realized_usd=round(net * share, 6),
+                           exit_reason=reason, exit_price_kind=_kind, **({"exit_ts": _ots} if _ots else {}),
+                           exit_execution={"source": _fill["execution_source"], "signature": _fill["signature"],
+                                           "synthetic_signature": True, "effective_impact_cap_pct": _cap,
+                                           "impact_cap_source": _src, "provenance": _fill["provenance"]})
+            pos["realized_usd"] = round(pos["realized_usd"] + net, 6)
+            return net
     try:
         leg_usd = total_tokens * exit_price
         filled_exit = _fills.honest_exit(
@@ -3659,6 +3812,19 @@ def _finalize(d, mint, pos, closed_reason):
     # select-side vendor stamps already inside entry_features.
     if isinstance(pos.get("vendor_chain"), dict):
         rec["vendor_chain"] = dict(pos["vendor_chain"])
+    # EXIT TIMING (Phase 3 Wave 2 Batch 8, item 5, section 8):
+    # time-to-recognize (deterioration signal -> exit decision)
+    # and time-to-exit (decision -> executed exit), when
+    # measurable. A close with neither a signal nor a decision
+    # stamp simply carries no exit_timing field -- nothing is
+    # invented.
+    if _exit_timing is not None:
+        try:
+            _et = _exit_timing.timing_for_close(pos, rec["close_ts"])
+            if _et is not None:
+                rec["exit_timing"] = _et
+        except Exception:
+            pass
     if pos.get("recon_notes"):
         rec["recon_notes"] = [dict(n) for n in pos["recon_notes"]]
     d["closes"].append(rec)
@@ -4562,6 +4728,16 @@ def _poll_exits(price_fn):
             try:
                 q = quotes.get(mint) or {}
                 px = float(q.get("px") or 0)
+                # Batch 8, item 2: per-poll capture of the advisory
+                # triggers computed on THIS poll's quote -- the
+                # limit model's fired rules and the cover layer's
+                # decision. Empty until the px > 0 block below
+                # computes them; the ladder sites below read these
+                # locals (never the persisted journal), and with
+                # the flag off they are ignored entirely.
+                _limit_triggers = []
+                _limit_peak = None
+                _cover_dec = None
                 # TWAP positions must carry their slice journal
                 # BEFORE any exit path runs: the hard stop, the
                 # F2 dark-quote exit, and the unquotable backstop
@@ -4650,12 +4826,22 @@ def _poll_exits(price_fn):
                             model = _limit_exits.LimitModel.from_dict(md)
                             model.note_quote(px, now)
                             pos["limit_model"] = model.to_dict()
+                            # Batch 8, item 2: which rules fired on
+                            # this quote, and the model peak they
+                            # were measured against (the trailing
+                            # site sanity-checks the peak against
+                            # the phantom bound).
+                            _limit_triggers = list(
+                                getattr(model, "last_triggers", [])
+                                or [])
+                            _limit_peak = model.peak_price
                         except Exception:
                             pass
                     if _cover is not None:
                         try:
                             dec = _cover.cover_decision(pos, px, now)
                             pos["cover_last"] = dec
+                            _cover_dec = dec
                             if dec.get("action") != "HOLD":
                                 cj = pos.setdefault("cover_journal", [])
                                 cj.append({"ts": now,
@@ -4887,11 +5073,54 @@ def _poll_exits(price_fn):
                     else:
                         _write(d)
                     continue
-                # Time stop: 24h hygiene backstop.
-                if now - pos["entry_ts"] > TIME_STOP_H * 3600:
-                    _close_remaining(pos, px, "time_stop_24h")
+                # COVER CUT (Batch 8, item 2 -- flag on only): the
+                # cover layer's CUT_COVER closes the whole remaining
+                # position at the current price. The live ladder has
+                # no equivalent: a fast loser above the -50% stop
+                # would otherwise ride to the stop. Sits after the
+                # hard stop (more severe, already checked) and after
+                # the TWAP branch (TWAP positions never reach here),
+                # before the time stop and the legs.
+                if _limit_exits_enabled() \
+                        and isinstance(_cover_dec, dict) \
+                        and _cover_dec.get("action") == "CUT_COVER":
+                    _cv_reason = "cover_cut_" + str(
+                        _cover_dec.get("reason") or "cut_cover")
+                    if _exit_timing is not None:
+                        try:
+                            _exit_timing.stamp_signal(
+                                pos, "limit", now,
+                                {"trigger": "cover_cut",
+                                 "reason": _cv_reason,
+                                 "cover_reason":
+                                     _cover_dec.get("reason")})
+                        except Exception:
+                            pass
+                    _close_remaining(pos, px, _cv_reason)
+                    closes.append(_finalize(d, mint, pos, _cv_reason))
+                    continue
+                # Time stop: 24h hygiene backstop. With the
+                # limit-exit flag on, the limit model's own time
+                # stop (same 24h, computed on this poll's quote)
+                # fires with its own reason when it computed one;
+                # otherwise the live backstop fires as before.
+                _limit_time = _limit_exits_enabled() \
+                    and "time_stop" in _limit_triggers
+                if _limit_time or \
+                        now - pos["entry_ts"] > TIME_STOP_H * 3600:
+                    _ts_reason = "limit_time_stop" if _limit_time \
+                        else "time_stop_24h"
+                    if _limit_time and _exit_timing is not None:
+                        try:
+                            _exit_timing.stamp_signal(
+                                pos, "limit", now,
+                                {"trigger": "time_stop",
+                                 "reason": _ts_reason})
+                        except Exception:
+                            pass
+                    _close_remaining(pos, px, _ts_reason)
                     closes.append(_finalize(d, mint, pos,
-                                            "time_stop_24h"))
+                                            _ts_reason))
                     continue
                 # Leg A: 50% at 2x.
                 la = pos["legs"]["a"]
@@ -4904,7 +5133,37 @@ def _poll_exits(price_fn):
                 # Leg C: 25% on 30% trailing stop from peak.
                 lc = pos["legs"]["c"]
                 if not lc["done"]:
-                    if px > lc["peak"]:
+                    # LIMIT TRAIL (Batch 8, item 2 -- flag on
+                    # only): the limit model's trailing trigger
+                    # closes leg C with its own reason. The
+                    # model's peak is trusted only inside the
+                    # ledger-sanity bound (the same >50x bound the
+                    # phantom guard above uses): a peak inflated
+                    # by an absurd print the live peak skipped must
+                    # not fire the trail.
+                    _limit_trail = False
+                    if _limit_exits_enabled() \
+                            and "trailing" in _limit_triggers:
+                        _sane = True
+                        try:
+                            if _limit_peak is not None and entry > 0 \
+                                    and _limit_peak > \
+                                    _max_mult * entry:
+                                _sane = False
+                        except Exception:
+                            _sane = False
+                        _limit_trail = bool(_sane)
+                    if _limit_trail:
+                        if _exit_timing is not None:
+                            try:
+                                _exit_timing.stamp_signal(
+                                    pos, "limit", now,
+                                    {"trigger": "trailing",
+                                     "reason": "limit_trail_30pct"})
+                            except Exception:
+                                pass
+                        _close_leg(pos, "c", px, "limit_trail_30pct")
+                    elif px > lc["peak"]:
                         lc["peak"] = px
                     elif px <= lc["peak"] * (1 - LEG_C_TRAIL):
                         _close_leg(pos, "c", px, "leg_c_trail_30pct")

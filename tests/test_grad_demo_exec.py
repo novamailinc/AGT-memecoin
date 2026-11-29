@@ -261,13 +261,21 @@ check("after the close, cash rose by exactly the sum of the sims' net proceeds (
       len(_sells) >= 2 and abs((PA_cash() - cb) - _sum) < 1e-5)
 pass
 
-# C. failed exit quote: leg stays pending, nothing recorded, later success records once
+# C. failed exit quote with no route: the liquidity emergency exit
+# (Phase 3 Wave 2 Batch 8, item 3) closes the leg at the last real
+# price instead of leaving it pending -- a no-route exit quote means
+# the market is unsafe, so the ladder does not wait for the route to
+# return. The exit price carries the honest-exit haircut, so it is
+# asserted within 5% of the last real price, not exactly at it.
 ps = setup(); ok, why = demo_card("DM2pump"); pos = G.open_positions()["DM2pump"]; entry = pos["entry_price"]
 JUP.fail_sell = True; cb = PA_cash()
 G.poll_exits(price_fn=prices([entry * 2.0]))
-check("failed exit quote: leg A not done, cash untouched, position still open",
-      not G.open_positions()["DM2pump"]["legs"]["a"]["done"] and abs(PA_cash() - cb) < 1e-9
-      and G.open_positions()["DM2pump"].get("realized_usd", 0) == 0)
+p2 = G.open_positions()["DM2pump"]
+check("no-route exit quote: leg A emergency-exits at the last real price (reason recorded), position still open",
+      p2["legs"]["a"]["done"] and p2["legs"]["a"].get("exit_reason") == "liquidity_exit_no_route"
+      and abs(p2["legs"]["a"].get("exit_price", 0) - entry * 2.0) < 0.05 * entry * 2.0
+      and "DM2pump" in G.open_positions() and not p2["legs"]["b"]["done"]
+      and PA_cash() > cb and abs(p2.get("realized_usd", 0)) > 0.1)
 JUP.fail_sell = False
 G.poll_exits(price_fn=prices([entry * 2.0]))
 p2 = G.open_positions()["DM2pump"]; r1 = p2["realized_usd"]

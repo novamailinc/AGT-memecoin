@@ -37,6 +37,17 @@ Each leg fills at most once (idempotent: a repeat quote at the
 same price fills nothing new). All functions never raise; bad
 inputs are no-ops returning empty results.
 
+Trigger reporting (Phase 3 Wave 2 Batch 8, item 2): note_quote
+also records WHICH rules fired on this quote in
+``last_triggers`` (a list of "rung_a" / "rung_b" / "hard_stop" /
+"trailing" / "time_stop", in firing order; empty when nothing
+fired). The model itself still never exits anything: a caller
+promotes a trigger to a live exit only behind its own flag, and
+only "trailing" and "time_stop" are promotable (the live ladder
+already owns the rungs and the hard stop). ``last_triggers`` is
+transient per-quote state: it is NOT persisted by to_dict, and a
+restored model starts with [] until its next quote.
+
 Pure + stdlib-only. No I/O.
 """
 
@@ -187,6 +198,9 @@ class LimitModel:
             else 0.0
         self.fills = []          # list of fill dicts, in order
         self._done = set()       # leg keys already filled
+        # Rules that fired on the most recent note_quote call
+        # (see module docstring). Transient: never persisted.
+        self.last_triggers = []
 
     # -- helpers ---------------------------------------------------
     def _notional(self, notional=None):
@@ -220,10 +234,14 @@ class LimitModel:
         """Feed one exit-eval quote. Returns the NEW fills this
         quote triggered (list, possibly []). Never raises; a bad
         price/time or a dead model (entry_price <= 0) is a no-op.
-        Idempotent: a filled leg never fills again."""
+        Idempotent: a filled leg never fills again. Also records
+        the rules that fired on this quote in last_triggers
+        ("rung_a" / "rung_b" / "hard_stop" / "trailing" /
+        "time_stop", in firing order)."""
         try:
             price = _num(px)
             if price is None or price <= 0 or self.entry_price <= 0:
+                self.last_triggers = []
                 return []
             now = _num(now, time.time())
             if now is None:
@@ -237,15 +255,18 @@ class LimitModel:
             entry = self.entry_price
             mult = price / entry
             new = []
+            triggers = []
             # 1. Rung fills at exactly the rung price.
             for leg in ("a", "b"):
                 if leg not in self._done and \
                         mult >= self.legs[leg]["target"]:
                     rung = entry * self.legs[leg]["target"]
                     new.append(self._fill(leg, rung, now))
+                    triggers.append("rung_" + leg)
             remaining = [k for k in ("a", "b", "c")
                          if k not in self._done]
             if not remaining:
+                self.last_triggers = triggers
                 return new
             # 2. Hard stop: everything left fills at stop * 0.95.
             # Checked before the trailing leg (see module docstring:
@@ -256,6 +277,8 @@ class LimitModel:
                     * STOP_FILL_HAIRCUT
                 for leg in list(remaining):
                     new.append(self._fill(leg, stop_px, now))
+                triggers.append("hard_stop")
+                self.last_triggers = triggers
                 return new
             # 3. Trailing leg at exactly peak * (1 - trail).
             if "c" in self._done:
@@ -265,17 +288,25 @@ class LimitModel:
                     (1.0 - self.legs["c"]["trail"])
                 if price <= trail_px:
                     new.append(self._fill("c", trail_px, now))
+                    triggers.append("trailing")
                     remaining = [k for k in ("a", "b", "c")
                                  if k not in self._done]
                     if not remaining:
+                        self.last_triggers = triggers
                         return new
             # 4. Time stop: remainder fills at the quote at expiry.
             if self.entry_ts is not None and \
                     (now - self.entry_ts) >= self.time_stop_s:
                 for leg in list(remaining):
                     new.append(self._fill(leg, price, now))
+                triggers.append("time_stop")
+            self.last_triggers = triggers
             return new
         except Exception:
+            try:
+                self.last_triggers = []
+            except Exception:
+                pass
             return []
 
     # -- accounting --------------------------------------------------

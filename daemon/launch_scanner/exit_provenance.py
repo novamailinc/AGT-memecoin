@@ -36,14 +36,20 @@ def classify_reason(reason, f2_reason=None):
 
     Reasons ending in "unquotable" are zero-price write-downs; the F2
     reason (or any f2-prefixed reason) is a stale-price estimate;
-    anything else with a reason is a current-price simulated fill; an
-    empty reason is UNKNOWN."""
+    a liquidity-emergency exit (liquidity_exit_* — the exit quote
+    had no route or impact over cap, so the sale was priced at the
+    last real observed price, mirroring the F2 doctrine) is a
+    stale-price estimate for the same reason; anything else with a
+    reason is a current-price simulated fill; an empty reason is
+    UNKNOWN."""
     r = str(reason or "")
     if not r:
         return UNKNOWN
     if f2_reason and r == f2_reason:
         return STALE
     if r.startswith("f2"):
+        return STALE
+    if r.startswith("liquidity_exit_"):
         return STALE
     if r.endswith("unquotable"):
         return WRITEDOWN

@@ -60,6 +60,8 @@ from .events.event_models import (
     EVENT_TYPE_POOL_CREATED,
     EVENT_TYPE_TOKEN_CREATED,
     EVENT_TYPE_TOKEN_GRADUATED,
+    EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+    EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE,
     EVENT_TYPE_TOKEN_MIGRATED,
     EVENT_TYPE_TOKEN_MINT,
     EVENT_TYPE_TOKEN_TRADE,
@@ -254,6 +256,7 @@ class IntelligenceRuntime(object):
         self.state = RuntimeState(home, clock=clock)
         self.counters = {"cycles": 0, "processed": 0, "held": 0,
                          "applied_new": 0, "failed": 0, "fusion_journaled": 0,
+                         "fusion_exit_journaled": 0,
                          "fusion_errors": 0, "reconciled": 0}
         self.last_error = None
         self._started = False
@@ -338,14 +341,40 @@ class IntelligenceRuntime(object):
             return
         try:
             event = self.store.get_event(event_id)
-            if event is None or event.event_type != EVENT_TYPE_TOKEN_CREATED:
+            if event is None:
                 return
-            mint = (event.normalized_accounts or {}).get("mint")
-            if not mint:
+            if event.event_type == EVENT_TYPE_TOKEN_CREATED:
+                mint = (event.normalized_accounts or {}).get("mint")
+                if not mint:
+                    return
+                self.fusion.run(mint, lane="shadow",
+                                signal_provider=self.signal_provider)
+                self.counters["fusion_journaled"] += 1
                 return
-            self.fusion.run(mint, lane="shadow",
-                            signal_provider=self.signal_provider)
-            self.counters["fusion_journaled"] += 1
+            if event.event_type in (EVENT_TYPE_TOKEN_TRADE,
+                                    EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+                                    EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE):
+                # Exit-side shadow (Phase 3 Wave 2 Batch 8, item 1,
+                # section 8): re-run fusion for a HELD mint when a
+                # new trade or liquidity event lands, journal-only.
+                # The runner decides held-ness itself (grad open
+                # positions) and returns None when the mint is not
+                # held, so an unheld mint never touches the fusion
+                # runner. The entry signal provider is NOT passed:
+                # the exit verdict is event-driven.
+                try:
+                    from daemon.launch_scanner import \
+                        fusion_exit_shadow as _fxs
+                except Exception:
+                    try:
+                        import fusion_exit_shadow as _fxs  # type: ignore
+                    except Exception:
+                        _fxs = None  # type: ignore
+                if _fxs is None:
+                    return
+                if _fxs.observe_exit_event(
+                        event, lane="grad", runner=self.fusion):
+                    self.counters["fusion_exit_journaled"] += 1
         except Exception:
             self.counters["fusion_errors"] += 1
             logger.exception("shadow fusion failed (ignored, shadow only)")

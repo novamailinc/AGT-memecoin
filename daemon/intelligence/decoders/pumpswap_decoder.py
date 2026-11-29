@@ -63,8 +63,13 @@ Deployed-program notes (all fixture-verified, 2026-11-22):
   decoded by the Anchor rule + layout by analogy with the observed
   ``sell_v2`` / ``buy_exact_quote_in`` / ``buy_exact_quote_in_v2``
   variants; no fixture observed them, so those decodes are always
-  ``unverified``. ``deposit`` / ``withdraw`` and their events are
-  IDL-verified layouts with no fixture observed; same treatment.
+  ``unverified``. ``buy_v2`` IS now observed (Batch 5, 2026-11-29:
+  ``tests/data/intelligence/atx_pumpswap_buy_v2.json`` — a real
+  PumpSwap buy_v2 whose instruction args match its BuyEvent
+  amounts exactly), so it decodes ``verified``. ``deposit`` /
+  ``withdraw`` and their events are IDL-verified layouts with no
+  observed fixture yet; same treatment (see the hand-built
+  fixtures in ``tests/data/intelligence/``, marked unverified).
 
 Every decoded event carries: signature, slot, block time (when
 available), program id, instruction info, relevant account
@@ -215,7 +220,8 @@ INSTRUCTIONS = {
     "buy_v2": (
         (184, 23, 238, 97, 103, 197, 211, 61),
         [("u64", "base_amount_out"), ("u64", "max_quote_amount_in")],
-        False),
+        True),  # observed 2026-11-29: atx_pumpswap_buy_v2.json
+                # (args match the BuyEvent amounts exactly)
 }
 
 IX_BY_DISC = {disc: name for name, (disc, _args, _obs)
@@ -267,6 +273,24 @@ INSTRUCTION_ACCOUNTS = {
     "buy_exact_quote_in_v2": TRADE_ACCOUNTS,
     "sell": TRADE_ACCOUNTS,
     "sell_v2": TRADE_ACCOUNTS,
+    # IDL account order shared by deposit / withdraw (15 accounts;
+    # no system_program entry, unlike the trade list).
+    "deposit": [
+        "pool", "global_config", "user", "base_mint", "quote_mint",
+        "lp_mint", "user_base_token_account",
+        "user_quote_token_account", "user_pool_token_account",
+        "pool_base_token_account", "pool_quote_token_account",
+        "token_program", "token_2022_program", "event_authority",
+        "program",
+    ],
+    "withdraw": [
+        "pool", "global_config", "user", "base_mint", "quote_mint",
+        "lp_mint", "user_base_token_account",
+        "user_quote_token_account", "user_pool_token_account",
+        "pool_base_token_account", "pool_quote_token_account",
+        "token_program", "token_2022_program", "event_authority",
+        "program",
+    ],
 }
 
 

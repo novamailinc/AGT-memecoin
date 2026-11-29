@@ -47,6 +47,8 @@ from .event_models import (
     DECODER_VERSION,
     EVENT_TYPE_TOKEN_CREATED,
     EVENT_TYPE_TOKEN_GRADUATED,
+    EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+    EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE,
     EVENT_TYPE_TOKEN_MIGRATED,
     EVENT_TYPE_POOL_CREATED,
     EVENT_TYPE_TOKEN_MINT,
@@ -87,22 +89,33 @@ _PUMPSWAP_EVENT_TYPES = {
     # own type so it never outranks a migration event in the same
     # transaction.
     "event:CreatePoolEvent": EVENT_TYPE_POOL_CREATED,
+    # Liquidity operations (Batch 5): deposit adds liquidity,
+    # withdraw removes it. Both reach fusion as token_liquidity_*
+    # events; before this mapping the decoders parsed them and the
+    # event layer dropped them, so a liquidity removal was
+    # invisible to the pipeline.
+    "event:DepositEvent": EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+    "event:WithdrawEvent": EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE,
+    "instruction:deposit": EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+    "instruction:withdraw": EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE,
 }
 _INSTRUCTION_MINT = ("instruction:create", "instruction:initialize_mint",
                      "instruction:initialize_mint2", "instruction:mint_to")
 
 # Priority order when several decoded events share one transaction:
-# creation beats trade beats migration beats pool creation beats
-# graduation beats mint.
+# creation beats trade beats liquidity beats migration beats pool
+# creation beats graduation beats mint.
 _EVENT_PRIORITY = {
     EVENT_TYPE_TOKEN_CREATED: 0,
     EVENT_TYPE_TOKEN_TRADE: 1,
-    EVENT_TYPE_TOKEN_MIGRATED: 2,
-    EVENT_TYPE_POOL_CREATED: 3,
-    EVENT_TYPE_TOKEN_GRADUATED: 4,
-    EVENT_TYPE_TOKEN_MINT: 5,
-    EVENT_TYPE_TRANSACTION_FAILED: 6,
-    EVENT_TYPE_UNKNOWN: 7,
+    EVENT_TYPE_TOKEN_LIQUIDITY_ADD: 2,
+    EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE: 2,
+    EVENT_TYPE_TOKEN_MIGRATED: 3,
+    EVENT_TYPE_POOL_CREATED: 4,
+    EVENT_TYPE_TOKEN_GRADUATED: 5,
+    EVENT_TYPE_TOKEN_MINT: 6,
+    EVENT_TYPE_TRANSACTION_FAILED: 7,
+    EVENT_TYPE_UNKNOWN: 8,
 }
 
 

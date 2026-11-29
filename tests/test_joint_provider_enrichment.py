@@ -71,9 +71,17 @@ def test_reverted_raw_never_calls_enrichment(tmp_path):
     ls._selective_enricher=Bomb()
     assert ls._mint_for_signature(d['helius'][0]['signature']) is None
 
-def test_three_keys_one_account_cooldown_no_rotation(tmp_path,monkeypatch):
+def test_three_keys_one_account_pacer_is_the_only_gate(tmp_path,monkeypatch):
+    # Batch 5 (N2): the selective path's own SQLite cooldown is
+    # gone. The ONLY admission control is the shared fleet pacer
+    # inside the parsed-events client, so a refusal from the client
+    # (standing in here for a pacer refusal: no HTTP was made,
+    # nothing billed) must NOT burn a lifetime slot and must NOT
+    # block a different signature. Each investigation reaches the
+    # client; each refusal releases its claim and may retry.
     from daemon.intelligence.acquisition.selective_enrichment import SelectiveEnrichment
     import copy
+    import sqlite3
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-key-%d'%i)
     s=SelectiveEnrichment(tmp_path)
     seen=[]
@@ -85,11 +93,41 @@ def test_three_keys_one_account_cooldown_no_rotation(tmp_path,monkeypatch):
     first=s.investigate(sig,d['raw'])
     assert first['kind']=='rate_limited' and len(seen)==1
     assert first['billing_account']=='helius_main'
+    assert first['decision_usable'] is False
     raw=copy.deepcopy(d['raw']);raw['transaction']['signatures']=['different']
-    assert s.investigate('different',raw)['status']=='shared_cooldown'
-    assert len(seen)==1
-    assert s.investigate(sig,d['raw'])==first
-    assert len(seen)==1
+    second=s.investigate('different',raw)
+    assert second['status']!='shared_cooldown'
+    assert second['kind']=='rate_limited' and len(seen)==2
+    # A refused investigation stored nothing and burned no slot:
+    # retrying it reaches the client again instead of hitting an
+    # unresolved claim or the hard cap.
+    assert s.investigate('different',raw)['kind']=='rate_limited'
+    assert len(seen)==3
+    assert s.investigate(sig,d['raw'])['kind']=='rate_limited'
+    assert len(seen)==4
+    # The second admission control is gone from code and from state.
+    db=sqlite3.connect(str(tmp_path/'selective_enrichment.sqlite3'))
+    tables={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert 'admission' not in tables
+    assert db.execute('SELECT count(*) FROM investigations').fetchone()[0]==0
+
+
+def test_real_client_without_account_home_is_refused(tmp_path):
+    # Fail closed: a real parsed-events client with no account_home
+    # would call Helius with no pacer at all. investigate() must
+    # refuse it before any HTTP, never zero pacing.
+    from daemon.intelligence.acquisition.selective_enrichment import SelectiveEnrichment
+    from daemon.intelligence.acquisition.helius_parsed_events import HeliusParsedEventsClient
+    def bomb(*a,**k):
+        raise AssertionError('no HTTP without a pacer')
+    real=HeliusParsedEventsClient(api_key='fixture',_opener=bomb)
+    s=SelectiveEnrichment(tmp_path,client=real)
+    assert getattr(real,'account_home',None)==str(tmp_path)
+    del real.account_home
+    d=fixture();sig=d['raw']['transaction']['signatures'][0]
+    got=s.investigate(sig,d['raw'])
+    assert got['status']=='pacing_unavailable'
+    assert got['decision_usable'] is False
 
 def test_unresolved_claim_never_automatically_rebilled(tmp_path):
     from daemon.intelligence.acquisition.selective_enrichment import SelectiveEnrichment

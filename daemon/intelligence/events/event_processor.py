@@ -32,6 +32,8 @@ from .event_deduplicator import EventDeduplicator
 from .event_models import (
     EVENT_TYPE_TOKEN_CREATED,
     EVENT_TYPE_TOKEN_GRADUATED,
+    EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+    EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE,
     EVENT_TYPE_TOKEN_MIGRATED,
     EVENT_TYPE_POOL_CREATED,
     EVENT_TYPE_TOKEN_TRADE,
@@ -115,6 +117,37 @@ class TokenStateRegistry(object):
         elif event.event_type == EVENT_TYPE_POOL_CREATED:
             if accounts.get("pool"):
                 state["pool"] = accounts["pool"]
+        elif event.event_type in (EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+                                  EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE):
+            # Liquidity ops reach market state only through the same
+            # verified gate as every other type (update() is called
+            # only for events that pass may_update_market_state).
+            # The latest op direction and pool reserves are kept so
+            # a later liquidity removal is visible in token state,
+            # not only in the fusion observation stream.
+            state["last_liquidity_event"] = (
+                "add" if event.event_type
+                == EVENT_TYPE_TOKEN_LIQUIDITY_ADD else "remove")
+            if accounts.get("pool"):
+                state["pool"] = accounts["pool"]
+            for obs in event.observations:
+                fields = obs.get("decoded_fields") or {}
+                if fields.get("pool_base_token_reserves") is not None:
+                    state["last_pool_base_reserves"] = fields[
+                        "pool_base_token_reserves"]
+                if fields.get("pool_quote_token_reserves") is not None:
+                    state["last_pool_quote_reserves"] = fields[
+                        "pool_quote_token_reserves"]
+                base = fields.get("base_amount_in")
+                if base is None:
+                    base = fields.get("base_amount_out")
+                quote = fields.get("quote_amount_in")
+                if quote is None:
+                    quote = fields.get("quote_amount_out")
+                if base is not None:
+                    state["last_token_amount"] = base
+                if quote is not None:
+                    state["last_sol_amount"] = quote
         return mint
 
 

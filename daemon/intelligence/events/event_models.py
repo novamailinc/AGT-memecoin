@@ -67,6 +67,12 @@ EVENT_TYPE_TOKEN_GRADUATED = "token_graduated"
 EVENT_TYPE_TOKEN_MIGRATED = "token_migrated"
 EVENT_TYPE_POOL_CREATED = "pool_created"
 EVENT_TYPE_TOKEN_MINT = "token_mint"
+# Liquidity operations (Batch 5, 2026-11-29): PumpSwap deposit adds
+# liquidity, withdraw removes it. Two types, not one: an add and a
+# removal are opposite facts for fusion (add is positive evidence,
+# removal is a verified negative), so they must never share a type.
+EVENT_TYPE_TOKEN_LIQUIDITY_ADD = "token_liquidity_add"
+EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE = "token_liquidity_remove"
 EVENT_TYPE_TRANSACTION_FAILED = "transaction_failed"
 EVENT_TYPE_UNKNOWN = "unknown"
 
@@ -77,6 +83,8 @@ EVENT_TYPES = frozenset([
     EVENT_TYPE_TOKEN_MIGRATED,
     EVENT_TYPE_POOL_CREATED,
     EVENT_TYPE_TOKEN_MINT,
+    EVENT_TYPE_TOKEN_LIQUIDITY_ADD,
+    EVENT_TYPE_TOKEN_LIQUIDITY_REMOVE,
     EVENT_TYPE_TRANSACTION_FAILED,
     EVENT_TYPE_UNKNOWN,
 ])

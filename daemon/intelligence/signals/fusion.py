@@ -184,6 +184,8 @@ DEFAULT_WEIGHTS = {
     "deployer_band": 1.0,
     "event_graduation": 1.5,
     "event_momentum": 1.0,
+    "event_token_liquidity_add": 1.0,
+    "event_token_liquidity_remove": 1.0,
 }
 
 # Decision precedence, strongest first. A cap is applied by taking
@@ -274,6 +276,12 @@ def observations_from_events(events):
         data = event.to_dict() if hasattr(event, "to_dict") \
             else dict(event)
         event_type = data.get("event_type")
+        # Liquidity removal is negative evidence (a section 3 loss
+        # category): a verified removal must count against the
+        # candidate, never for it. Liquidity addition is positive
+        # evidence. Both are decided here, before the verified check
+        # below, because the outcome differs by type.
+        liquidity_outcome = None
         if event_type == "token_graduated":
             name = "event_graduation"
         elif event_type == "token_trade":
@@ -281,6 +289,12 @@ def observations_from_events(events):
         elif event_type in ("token_created", "token_migrated",
                             "pool_created"):
             name = "event_%s" % event_type
+        elif event_type == "token_liquidity_add":
+            name = "event_token_liquidity_add"
+            liquidity_outcome = "pass"
+        elif event_type == "token_liquidity_remove":
+            name = "event_token_liquidity_remove"
+            liquidity_outcome = "fail"
         else:
             continue
         for disagreement in data.get("disagreements") or []:
@@ -298,7 +312,8 @@ def observations_from_events(events):
         })
         obs = {
             "name": name,
-            "outcome": "pass" if verified else "unknown",
+            "outcome": liquidity_outcome if liquidity_outcome
+            else ("pass" if verified else "unknown"),
             "hard_veto": False,
             "security_hard_fail": False,
             "contradictory": False,

@@ -48,12 +48,15 @@ ALLOWLIST = {
     "daemon/intelligence/acquisition/routine.py": (False, "central router and WSS admission"),
     "daemon/intelligence/acquisition/providers/helius.py": (True, "explicit paced adapter transport"),
     "daemon/intelligence/acquisition/helius_parsed_events.py": (
-        False, "NOT LIVE — Parsed Events REST client calls Helius "
-        "HTTPS directly via its injected opener with NO pacer token "
-        "and NO pacer_report on 429; gated by selective_use_check "
-        "and imported by no running daemon (three-provider program, "
-        "shadow-only). MUST be paced through the shared pacer "
-        "before any live use"),
+        True, "LIVE via the selective path: the client paces every "
+        "call through the shared fleet pacer in _request when "
+        "account_home is set (pacer token + account hold + budget "
+        "reserve on the account:helius_main bucket, 429 reported "
+        "back), and SelectiveEnrichment sets account_home on every "
+        "real client it uses and refuses a real client without one. "
+        "The live scanner constructs SelectiveEnrichment "
+        "(logstream.py) and submits undecodable transactions to it. "
+        "Selective use only: every call names an allowed reason"),
     "daemon/intelligence/acquisition/helius_preprocessed.py": (
         False, "pure decoding/state, opens no socket and makes no "
         "HTTP calls; WSS host appears in docstring only"),
@@ -162,9 +165,12 @@ def test_allowlist_complete():
             # Paced callers acquire a token either via the module
             # helper pacer_acquire(...) or via the SharedPacer
             # method pacer.acquire(...) (reserves.py uses the latter
-            # through its _pacer() helper).
+            # through its _pacer() helper) or via
+            # helius_ratelimit.pacer().acquire(...) (the parsed-events
+            # client).
             check("paced caller still acquires a token: %s" % rel,
-                  "pacer_acquire" in text or "pacer.acquire(" in text)
+                  "pacer_acquire" in text or "pacer.acquire(" in text
+                  or "pacer().acquire(" in text)
         else:
             # Tripwire: a calls=False file must not gain a Helius
             # HTTP call on a single line (URL + urlopen together).
@@ -313,8 +319,49 @@ def test_grader_rpc_call():
         mod._PACER_OK = True
 
 
+def test_selective_single_pacer():
+    """Batch 5 (N2): parsed-events calls are paced by exactly one
+    admission control — the shared fleet pacer inside the client.
+    The selective module must own no second control of its own,
+    must wire every real client to that pacer, and the live scanner
+    must be the acknowledged live user (not "imported by no running
+    daemon"). No network."""
+    sel = _read(os.path.join(
+        REPO_ROOT, "daemon/intelligence/acquisition",
+        "selective_enrichment.py"))
+    check("selective: no second admission table",
+          "CREATE TABLE IF NOT EXISTS admission" not in sel
+          and "next_at" not in sel)
+    check("selective: no own cooldown status",
+          "shared_cooldown" not in sel)
+    check("selective: no own budget pre-check",
+          "nonessential_allowed" not in sel)
+    check("selective: sets account_home on real clients",
+          "candidate.account_home" in sel)
+    check("selective: refuses an unpaced real client",
+          "pacing_unavailable" in sel)
+    client = _read(os.path.join(
+        REPO_ROOT, "daemon/intelligence/acquisition",
+        "helius_parsed_events.py"))
+    check("parsed-events client: pacer token before HTTP",
+          "helius_ratelimit.pacer().acquire(bucket" in client)
+    check("parsed-events client: 429 reported to the pacer",
+          "helius_ratelimit.pacer().report(bucket,False)" in client)
+    check("parsed-events client: budget reserve before HTTP",
+          "reserve(UsageTracker(home=account_home)" in client)
+    check("parsed-events client: no HTTP without account_home gate",
+          "if account_home is not None:" in client)
+    logstream = _read(os.path.join(
+        REPO_ROOT, "daemon/launch_scanner/logstream.py"))
+    check("logstream: live scanner constructs SelectiveEnrichment",
+          "SelectiveEnrichment(home=" in logstream)
+    check("logstream: submits undecodable txs to the enricher",
+          "enricher.submit(sig, tx)" in logstream)
+
+
 def main():
     test_allowlist_complete()
+    test_selective_single_pacer()
     test_grader_rpc_call()
     print()
     if FAILS:

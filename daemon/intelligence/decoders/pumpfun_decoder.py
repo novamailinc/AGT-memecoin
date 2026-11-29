@@ -46,10 +46,11 @@ Deployed-program notes (all fixture-verified, 2026-11-22):
   account creator.
 * ``buy_exact_quote_in_v3`` args are spendable_quote_in (u64),
   min_tokens_out (u64), partial_fill (OptionBool, 1 byte).
-* The legacy ``buy`` / ``sell`` / ``buy_exact_quote_in``
-  instructions are decoded by the Anchor rule + layout by analogy
-  with the v2/v3 variants; no legacy curve trade was observed in
-  fixtures, so those decodes are always ``unverified``.
+* The legacy ``buy`` / ``sell`` / ``buy_exact_quote_in`` /
+  ``sell_v2`` instructions are decoded by the Anchor rule +
+  layout by analogy with the v2/v3 variants; no legacy curve
+  trade was observed in fixtures, so those decodes are always
+  ``unverified``.
 * The newer bonding-curve program ``BQFtMNSBKP3qLsoyocazbKA7fB8313jizRCSs1R6hBma``
   (create_v2 / buy_v2 / sell_v2 on a different program id) is OUT OF
   SCOPE for this phase: transactions on it yield ``unknown``.
@@ -187,6 +188,13 @@ INSTRUCTIONS = {
         (28, 146, 222, 119, 38, 196, 105, 213),
         [("u64", "base_amount_in"), ("u64", "min_quote_amount_out")],
         True),
+    # sell_v2 (Batch 5): present in the published pump IDL with the
+    # same two-u64 layout as sell_v3, discriminator by the Anchor
+    # rule. No fixture observed yet, so always "unverified".
+    "sell_v2": (
+        _ix_disc("sell_v2"),
+        [("u64", "base_amount_in"), ("u64", "min_quote_amount_out")],
+        False),
     "migrate_v2": (
         (187, 203, 18, 31, 206, 237, 254, 41),
         [],

@@ -131,9 +131,20 @@ CFG = {
     # paper grad_select lane with real $1 fills. SEPARATE lane from
     # grad_select so live halts never touch the paper lane's state.
     # Same pre-registered verdict: 100 closes, expectancy <= 0
-    # halts permanently; live_select.py enforces the boundary
-    # in-ledger via halt_lane() at close #100.
+    # halts permanently. The live lane module was removed in Phase 3
+    # Wave 2 Batch 3 (item (o)): the entry stays so existing state
+    # keeps reading, and so a human halt on it still means halted;
+    # no code path opens positions under it any more.
     "grad_select_live": {"window": 100, "min_trades": 100, "halt": True},
+    # Execution seam lane (Phase 3 Wave 2 Batch 3, item (o)): the
+    # one explicit dry run only path from a fusion decision through
+    # the risk engine to MainnetExecutor
+    # (daemon/launch_scanner/execution_seam.py). No trades are ever
+    # recorded under it, so rolling expectancy never accrues; the
+    # entry exists so the seam is a first class kill switch lane,
+    # visible in status() and haltable by a human with halt_lane().
+    # Same pre-registered verdict shape as the other lanes.
+    "execution_seam":  {"window": 100, "min_trades": 100, "halt": True},
     # Moon-bag lane (2026-10-26, user-ordered): grad_raw's spray
     # with ONLY the final-leg exit changed (50% trailing stop, no
     # 24h time stop), $1 stakes. Same pre-registered verdict shape:

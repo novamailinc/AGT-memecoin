@@ -4,7 +4,7 @@ no network. Each test states the property the integrated system must have. Tests
 RED on a tree that only checks the registry state label; they are the acceptance bar for wiring
 core.qualification_admission.admit() into arm_live and the send path. Fixtures write registry JSON directly
 ONLY to model a forged/edited local file; nothing here authorizes anything."""
-import ast, os, tempfile, unittest
+import os, tempfile, unittest
 from types import SimpleNamespace
 from unittest import mock
 
@@ -69,22 +69,20 @@ class TestAdmission(Base):
         self.assertTrue(self.ex.dry_run)
 
 
-def _assigns(path, attrs):
-    tree = ast.parse(open(path).read())
-    out = []
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Assign):
-            for t in n.targets:
-                if isinstance(t, ast.Attribute) and t.attr in attrs:
-                    out.append((t.attr, ast.unparse(n.value)))
-    return out
-
-
 class TestStaticBypass(unittest.TestCase):
-    def test_gap_live_engine_must_not_install_noop_safety_or_veto(self):
-        p = os.path.join(ROOT, 'daemon', 'launch_scanner', 'live_select.py')
-        bad = [a for a in _assigns(p, ('_safety_ok', '_veto_ok')) if 'no_' in a[1]]
-        self.assertEqual(bad, [], 'live lane installs no-op gates: %r' % bad)
+    def test_gap_live_lane_module_removed_seam_is_only_path(self):
+        # Phase 3 Wave 2 Batch 3 (item (o)): the live lane module
+        # was deleted; the one explicit path is the dry run only
+        # execution seam. The old module must not come back, and no
+        # non-test, non-frozen-bundle module may import it.
+        gone = os.path.join(ROOT, 'daemon', 'launch_scanner',
+                            'live_select.py')
+        self.assertFalse(os.path.exists(gone),
+                         'live lane module resurrected: %s' % gone)
+        seam = os.path.join(ROOT, 'daemon', 'launch_scanner',
+                            'execution_seam.py')
+        self.assertTrue(os.path.exists(seam),
+                        'execution seam missing: %s' % seam)
 
     def test_gap_no_duplicate_executor_copy_outside_broker(self):
         dups = []

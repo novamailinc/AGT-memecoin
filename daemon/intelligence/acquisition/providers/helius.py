@@ -241,7 +241,14 @@ def revised_call(adapter,method,params,timeout,max_transport_attempts=None):
         if kind in ('ok','rate_limited'):pacer.report(bucket,kind=='ok')
         _record_key_stat(adapter.home,label,kind,
                          adapter.cost(method) or 0)
-        out=_result(value,kind,time.monotonic()-start,'helius',http_status=status,wait_hint_s=wait,rate_limit_kind=rl_kind)
+        note=None
+        if kind=='ok' and value is None:
+            # NULL VS ERROR (2026-11-22): a JSON-null answer is a
+            # completed call whose answer is empty, not an outage.
+            # Note it so callers can tell an empty answer from a
+            # failure without re-reading the wire body.
+            note='null result: provider answered with an empty (null) result'
+        out=_result(value,kind,time.monotonic()-start,'helius',http_status=status,wait_hint_s=wait,rate_limit_kind=rl_kind,note=note)
         out['credential_source']=label
         out['account']='helius_main'
         out['transport_attempts']=transport_attempts

@@ -163,26 +163,69 @@ res._rpc_attempt = _real_attempt
 # ---- 4. Helius adapter: null is an answer, not an outage ----------
 from daemon.intelligence.acquisition.providers import helius as hadapt
 
-adapter = hadapt.HeliusAdapter()
+# The adapter no longer delegates to the reserves transport (Wave 1
+# N4 retired that rotation path: a call is served by one fixed
+# numbered key through the adapter's own HTTP transport), so faking
+# res.helius_rpc_typed cannot reach it any more — that seam is
+# retired, not the contract. Drive the adapter through its current
+# seam instead: the injectable transport opener, with one fake
+# numbered key configured. The three assertions below are unchanged.
+import io as _io
+import urllib.error as _urlerror
 
-_real_rpc_typed = res.helius_rpc_typed
-res.helius_rpc_typed = lambda method, params, timeout=12, exempt=False, **kw: (
-    None, "null", 1)
+
+class _FakeResp:
+    def __init__(self, body, status=200):
+        self._raw = _json.dumps(body).encode()
+        self.status = status
+        self.headers = {}
+
+    def read(self):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_opener(body, status=200):
+    def _open(req, timeout=None):
+        if status >= 400:
+            raise _urlerror.HTTPError(
+                req.full_url, status, "err", {},
+                _io.BytesIO(_json.dumps(body).encode()))
+        return _FakeResp(body, status)
+
+    return _open
+
+
+_prev_key1 = os.environ.get("HELIUS_API_KEY_1")
+os.environ["HELIUS_API_KEY_1"] = "k1"  # fake key material, test-only
+
+adapter = hadapt.HeliusAdapter(
+    transport=_fake_opener({"jsonrpc": "2.0", "id": 1, "result": None}))
 r = adapter.call("getTransaction", [["sig"]])
 check("adapter: null answer -> kind ok, null payload, noted",
       r["kind"] == "ok" and r["result"] is None
       and "null" in (r.get("note") or ""))
-res.helius_rpc_typed = lambda method, params, timeout=12, exempt=False, **kw: (
-    {"x": 1}, "ok", 1)
+adapter = hadapt.HeliusAdapter(
+    transport=_fake_opener({"jsonrpc": "2.0", "id": 1, "result": {"x": 1}}))
 r = adapter.call("getSlot", [])
 check("adapter: ok passthrough",
       r["kind"] == "ok" and r["result"] == {"x": 1})
-res.helius_rpc_typed = lambda method, params, timeout=12, exempt=False, **kw: (
-    None, "error", 1)
+adapter = hadapt.HeliusAdapter(
+    transport=_fake_opener({"jsonrpc": "2.0", "id": 1,
+                            "error": {"code": -32602,
+                                      "message": "bad params"}}))
 r = adapter.call("getSlot", [])
 check("adapter: error stays error",
       r["kind"] == "error" and r["result"] is None)
-res.helius_rpc_typed = _real_rpc_typed
+if _prev_key1 is None:
+    os.environ.pop("HELIUS_API_KEY_1", None)
+else:
+    os.environ["HELIUS_API_KEY_1"] = _prev_key1
 
 # ---- 5. Safety-report contract: unknown never carries pass --------
 from daemon.launch_scanner import instant_safety, safety

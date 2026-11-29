@@ -25,6 +25,20 @@ benchmarks).
 mainnet key, no private key is created or handled by anything in this
 package.
 
+Wave 2 Batches 1 to 6 (2026-11-29) updated this package to describe
+the real deployment, not the paper only skeleton: the intelligence
+daemon runs on the supervisor roster with its scheduler health check
+job, fusion runs in shadow with its journal, the live execution seam
+is defined in dry run only, the 10 dollar demo starting balance is
+wired, V2 and liquidity decoding plus the single pacer parsed events
+path are in, and the portability and hygiene fixes are in. The
+manifest (`manifest.json`) is the deployment descriptor for that
+real deployment; it still says paper only with mainnet disabled,
+because section 22 qualification is not met. Stage A validation,
+the 2 hour on phone soak, the phone reboot check, and live
+benchmarks are still not done, and nothing in this package deploys
+or activates the bot.
+
 ## What AGT is (from the audit)
 
 AGT is an Android app that runs a real supervised Linux prefix
@@ -57,7 +71,7 @@ plus this package's own status dashboard over the tunnel.
 | `start.sh` | Start command. Credential preflight (fail closed) → version record → file bridge → env validation → DB init → supervisor + scheduler + dashboard. `--preflight-only` and `--smoke-test` modes for local validation. |
 | `credentials.py` | Env-var credential resolution + fail-closed startup check + runtime file bridge for file-only readers. Never logs values. |
 | `scheduler.py` | In-deployment scheduler: loop equivalents for all 20 enabled bot jobs (19 cron jobs + the Phase 3 intelligence-health-check job, which has no VM cron predecessor); 7 disabled jobs listed, not scheduled. The hourly backup job runs `scripts/forex-backup` then `backup_verify.py --verify-latest`. `--list`, `--dry-run`, `--once <job>`, `--run`. |
-| `status_server.py` | Read-only HTTP dashboard (127.0.0.1:8765): bot status, balances (void-excluded Live10 total with the raw total labelled beside it), open positions, recent trades, realized PnL, exposure, discovery activity, risk assessments, execution failures, RPC/provider health, killswitch status, scheduler state, deployment version, voided closes. Every field carries its source; fields with no source are `unimplemented`, never faked. |
+| `status_server.py` | Read-only HTTP dashboard (127.0.0.1:8765): bot status, balances (void-excluded Live10 total with the raw total labelled beside it), open positions, recent trades, realized PnL, exposure, discovery activity, risk assessments, execution failures, RPC/provider health, killswitch status, scheduler state, deployment version, voided closes. Every field carries its source; fields with no source are `unimplemented`, never faked. Provider and router health are read from the durable file the acquisition router writes (`acquisition_provider_health.json` under the operator home), so they survive a restart; the dashboard also keeps a durable last known good snapshot (`status_snapshot.json`) so a restart does not blank history. GET only: no endpoint mutates state, starts anything, or arms anything. |
 | `voided_closes.py` + `voided_closes.json` | The void list. Two voided 91GG closes (grad_raw 510.0x +$12,724.31, tranche 525.1x +$13,102.68 — bad exit prices, not wins). Applied at read time; the live ledgers are never edited. |
 | `backup_verify.py` | Backup verification (checksum, no credential material, ledgers parse, killswitch shadow, DB integrity) + off-phone export manifest. Run by the hourly backup job and by `healthcheck.sh`. |
 | `restore_drill.py` | The restore drill, runnable against a scratch home (never the live home). Records pass/fail per step and writes a drill report. |
@@ -182,9 +196,13 @@ Still on-phone (procedures below; nothing here is a substitute):
   of silently skipping them.
 - **Dashboard gaps** (marked `unimplemented`, never faked):
   unrealized PnL (no live mark source), strategy/model versions (no
-  version registry yet), router health (no router health state file
-  yet), PumpPortal stream connectivity (no stream state file yet),
+  version registry yet), PumpPortal stream connectivity (no stream state file yet),
   live execution failures (paper-only, no mainnet execution).
+  Router health is no longer a gap: the dashboard reads the durable
+  router health file the acquisition router writes
+  (`acquisition_provider_health.json`), with the file age and a stale
+  flag shown, and a missing file reports `unavailable` with the
+  reason, never a guessed ok.
 - **Five file-only credential readers** (`grad_select.py`,
   `grad_raw.py`, `raw_tight.py`, `helius_alerts.py`,
   `launch_scanner/__init__.py`, `telegram/commands.py`) are bridged
@@ -255,9 +273,10 @@ steps (backup + verify), deployment version file, no-secrets grep
 over `deploy/`, env validation report, DB init + migrations, and the
 `start.sh` smoke test.
 
-`tests/test_agt_restore_drill.py` (20 checks, 0 failed): real
+`tests/test_agt_restore_drill.py` (25 checks, 0 failed): real
 `scripts/forex-backup` against a fixture home, `restore_drill.py`
-all steps passing, `backup_verify.py` pass/fail paths, drill
+all steps passing (including the canonical `intelligence/` store
+at its live path), `backup_verify.py` pass/fail paths, drill
 refusal of the live home.
 
 `tests/test_intelligence_events_durable.py` (17 checks, 0 failed):

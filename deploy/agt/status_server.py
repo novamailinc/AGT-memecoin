@@ -29,10 +29,12 @@ Rules:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sqlite3
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -46,6 +48,49 @@ except ImportError:  # pragma: no cover - AGT dir is always on the path
 LAGOS = timezone(timedelta(hours=1))  # Africa/Lagos: UTC+1, no DST
 DEFAULT_PORT = int(os.environ.get("AGT_STATUS_PORT", "8765"))
 PAPER_STAKE_USD = 25.0  # standing paper stake per position (grad lanes)
+
+# Durable dashboard snapshot (Batch 7, Item 2): the last known good
+# collect_status, written atomically under the operator home. The
+# server process writes it on a background thread (see
+# snapshot_loop); request handlers NEVER write it, so GET stays
+# read only. A restart reads the previous snapshot back through
+# read_status_history instead of blanking history.
+STATUS_SNAPSHOT_FILE = "status_snapshot.json"
+STATUS_SNAPSHOT_INTERVAL_S = 60.0
+STATUS_SNAPSHOT_STALE_S = 3600.0
+# Router health is stale after this age (same default as
+# provider_health.read_durable_statuses): the file is last known,
+# not current.
+ROUTER_HEALTH_STALE_S = 900.0
+
+_PROVIDER_HEALTH_MODULE = None
+_PROVIDER_HEALTH_TRIED = False
+
+
+def _load_provider_health_module():
+    """Load daemon.intelligence.acquisition.provider_health by file
+    path, without importing the daemon package (its __init__ chain
+    is not needed here and must not be a dashboard dependency).
+    Returns the module, or None when it cannot be loaded; the
+    caller reports that as unavailable, never as ok."""
+    global _PROVIDER_HEALTH_MODULE, _PROVIDER_HEALTH_TRIED
+    if _PROVIDER_HEALTH_TRIED:
+        return _PROVIDER_HEALTH_MODULE
+    _PROVIDER_HEALTH_TRIED = True
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    path = os.path.join(
+        repo, "daemon", "intelligence", "acquisition",
+        "provider_health.py")
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_agt_provider_health", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PROVIDER_HEALTH_MODULE = module
+    except Exception:
+        _PROVIDER_HEALTH_MODULE = None
+    return _PROVIDER_HEALTH_MODULE
 
 LANES = ("grad_select", "grad_raw", "tranche", "tranche_protect",
          "momentum")
@@ -555,6 +600,25 @@ def read_discovery(home):
 
 
 def read_provider_health(home):
+    """Provider + router health from durable state (Batch 7, Item 2).
+
+    The acquisition router writes its health counters to the
+    durable file ``acquisition_provider_health.json`` under the
+    operator home (provider_health.HealthMonitor.persist, called
+    when a breaker trips open, a monthly quota 429 lands, or a
+    WebSocket handshake outcome is recorded; the execution path
+    merges its ``execution_*`` providers into the same file), and
+    restores them on startup, so the counters survive a restart.
+    This reader reports that file as the router section, with its
+    write timestamp and age, plus a stale flag once the file is
+    older than ROUTER_HEALTH_STALE_S: stale health is last known,
+    never current. A missing or corrupt file reports unavailable
+    with the reason, never a guessed ok. The helius pacer/guard/
+    429 files are reported alongside as before, and the
+    fail closed stream accounting pending markers
+    (``helius_accounting_pending/``) are counted: any marker
+    means a failed outcome/credit write is still unreconciled.
+    """
     data = {}
     missing = []
     for name in ("helius_pacer.json", "helius_guard.json",
@@ -565,16 +629,163 @@ def read_provider_health(home):
             missing.append("%s: %s" % (name, err))
         else:
             data[name] = content
-    return _section("ok" if data else "unavailable",
-                    "helius_pacer.json, helius_guard.json, "
-                    "helius_429_alert.json",
-                    {"helius": data,
-                     "router": None,
-                     "missing_files": missing or None},
-                    reason=("Router health is unimplemented: the "
-                            "acquisition router writes no health state "
-                            "file yet (Phases 5-12). " +
-                            ("; ".join(missing) if missing else "")))
+    router = None
+    execution = None
+    router_reason = None
+    module = _load_provider_health_module()
+    if module is None:
+        router_reason = ("provider health module unavailable: "
+                         "daemon/intelligence/acquisition/"
+                         "provider_health.py could not be loaded, so "
+                         "router health cannot be read")
+    else:
+        try:
+            durable = module.read_durable_statuses(
+                home, max_age_s=ROUTER_HEALTH_STALE_S)
+        except Exception as exc:  # never fail the dashboard
+            durable = None
+            router_reason = ("durable router health unreadable: %s"
+                             % exc)
+        if durable is None:
+            router_reason = (
+                "no durable router health file yet: "
+                "acquisition_provider_health.json under the operator "
+                "home is written by the acquisition router "
+                "(HealthMonitor.persist) when a breaker trips, a "
+                "monthly quota 429 lands, or a WebSocket handshake "
+                "outcome is recorded; until then router health is "
+                "unknown, never assumed ok")
+        else:
+            providers = durable.get("providers") or {}
+            router = {"providers": providers,
+                      "written_ts": durable.get("ts"),
+                      "age_s": durable.get("age_s"),
+                      "stale": durable.get("stale")}
+            execution = {name: status for name, status in
+                         providers.items()
+                         if name.startswith("execution_")} or None
+            if durable.get("stale"):
+                router_reason = (
+                    "router health is stale (file age %ss, older than "
+                    "%ss): last known health, not current"
+                    % (durable.get("age_s"), ROUTER_HEALTH_STALE_S))
+    alert = None
+    alert_path = os.path.join(home, "acquisition_public_fallback_alert.json")
+    alert_data, alert_err = _read_json(alert_path)
+    if not alert_err:
+        alert = alert_data
+    pending = 0
+    pending_dir = os.path.join(home, "helius_accounting_pending")
+    try:
+        pending = sum(1 for name in os.listdir(pending_dir)
+                      if name.endswith(".pending"))
+    except OSError:
+        pending = 0
+    payload = {"helius": data,
+               "router": router,
+               "execution": execution,
+               "public_fallback_only_alert": alert,
+               "accounting_pending_markers": pending,
+               "missing_files": missing or None}
+    reasons = [r for r in (router_reason,
+                           "; ".join(missing) if missing else None)
+               if r]
+    if pending:
+        reasons.append(
+            "%d stream accounting pending marker(s): a failed "
+            "outcome/credit write is still unreconciled; new stream "
+            "workers refuse admission until it is reconciled" % pending)
+    status = "ok" if (router is not None or data) else "unavailable"
+    return _section(status,
+                    "acquisition_provider_health.json, helius_pacer.json, "
+                    "helius_guard.json, helius_429_alert.json",
+                    payload,
+                    reason="; ".join(reasons) if reasons else None)
+
+
+def _snapshot_path(home):
+    return os.path.join(home, STATUS_SNAPSHOT_FILE)
+
+
+def write_status_snapshot(home, status=None):
+    """Write the last known good dashboard snapshot, atomically
+    (tmp + fsync + replace). Only a status whose _health is ok is
+    stored: a degraded or broken collect must never overwrite the
+    last good one. Returns (written, reason). This is the ONLY
+    writer of the snapshot file, and it is never called from a
+    request handler: the dashboard stays read only on every
+    endpoint. Callers are the server background thread
+    (snapshot_loop) and the --snapshot-once CLI."""
+    status = status if status is not None else collect_status(home)
+    if not isinstance(status, dict) or status.get("_health") != "ok":
+        return False, "status health is %s, not ok: last known good " \
+            "snapshot left unchanged" % (
+                status.get("_health") if isinstance(status, dict)
+                else "unreadable")
+    checks = {name: section.get("status")
+              for name, section in status.items()
+              if isinstance(section, dict) and "status" in section}
+    payload = {"generated_at_utc": status.get("generated_at_utc"),
+               "snapshot_ts": time.time(),
+               "health": "ok",
+               "checks": checks}
+    path = _snapshot_path(home)
+    tmp = "%s.tmp.%d" % (path, os.getpid())
+    try:
+        with open(tmp, "w") as fh:
+            json.dump(payload, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except OSError as exc:
+        return False, "snapshot write failed: %s" % exc
+    return True, path
+
+
+def read_status_history(home):
+    """The durable last known good snapshot, for the dashboard
+    section of the same name. A restart reads the previous
+    snapshot back instead of blanking history. Missing or corrupt
+    reports unavailable with the reason; a snapshot older than
+    STATUS_SNAPSHOT_STALE_S is still reported, flagged stale, so
+    the operator sees how old the last good state is."""
+    path = _snapshot_path(home)
+    data, err = _read_json(path)
+    if err:
+        return _section("unavailable", path, reason=err)
+    snapshot_ts = data.get("snapshot_ts")
+    try:
+        age = time.time() - float(snapshot_ts)
+    except (TypeError, ValueError):
+        age = None
+    stale = age is None or age > STATUS_SNAPSHOT_STALE_S
+    return _section(
+        "ok", path, {
+            "snapshot_ts": snapshot_ts,
+            "generated_at_utc": data.get("generated_at_utc"),
+            "health": data.get("health"),
+            "checks": data.get("checks"),
+            "age_s": round(age, 1) if age is not None else None,
+            "stale": stale},
+        reason=("last known good snapshot is stale (age %ss, older "
+                "than %ss)" % (round(age, 1), STATUS_SNAPSHOT_STALE_S)
+                if stale else None))
+
+
+def snapshot_loop(home, interval_s=STATUS_SNAPSHOT_INTERVAL_S,
+                  stop=None):
+    """Background snapshot writer for the server process: every
+    interval_s, record the last known good status durably. Never
+    raises and never touches request handling."""
+    while stop is None or not stop.is_set():
+        try:
+            write_status_snapshot(home)
+        except Exception:
+            pass
+        if stop is not None:
+            stop.wait(interval_s)
+        else:
+            time.sleep(interval_s)
 
 
 def read_execution_failures(home):
@@ -686,6 +897,7 @@ def collect_status(home=None):
         "risk": read_risk(home),
         "discovery": read_discovery(home),
         "provider_health": read_provider_health(home),
+        "status_history": read_status_history(home),
         "execution_failures": read_execution_failures(home),
         "scheduler": read_scheduler(home),
         "versions": read_versions(home),
@@ -799,6 +1011,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     port = DEFAULT_PORT
     home = home_dir()
+    snapshot_once = False
     i = 0
     while i < len(argv):
         if argv[i] == "--port" and i + 1 < len(argv):
@@ -807,16 +1020,40 @@ def main(argv=None):
         elif argv[i] == "--home" and i + 1 < len(argv):
             home = argv[i + 1]
             i += 2
+        elif argv[i] == "--snapshot-once":
+            snapshot_once = True
+            i += 1
         else:
-            print("usage: status_server.py [--port N] [--home DIR]")
+            print("usage: status_server.py [--port N] [--home DIR] "
+                  "[--snapshot-once]")
             return 2
+    if snapshot_once:
+        # One durable snapshot write, then exit. The ONLY snapshot
+        # write outside the server background thread; it never
+        # starts the dashboard and never serves a request.
+        written, reason = write_status_snapshot(home)
+        if written:
+            print("status snapshot written: %s" % reason)
+            return 0
+        print("status snapshot not written: %s" % reason)
+        return 1
     server = make_server(home=home, port=port)
     print("agt status dashboard on 127.0.0.1:%d (home %s)"
           % (server.server_address[1], home), flush=True)
+    # Background snapshot writer: records the last known good
+    # status every 60s so a restart does not blank history. It
+    # runs in the server process only; request handlers never
+    # write, so every endpoint stays read only.
+    stop = threading.Event()
+    thread = threading.Thread(target=snapshot_loop, args=(home,),
+                              kwargs={"stop": stop}, daemon=True)
+    thread.start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        stop.set()
     return 0
 
 

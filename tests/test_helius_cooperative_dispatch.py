@@ -46,7 +46,7 @@ class FakePacer:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     home = str(tmp_path)
-    monkeypatch.setattr(H, "numbered_keys", lambda: ["K1", "K2", "K3"])
+    monkeypatch.setattr(H, "numbered_keys", lambda home=None: ["K1", "K2", "K3"])
     monkeypatch.setattr(HA, "allowed", lambda home=None: True)
     monkeypatch.setattr(HA, "throttled", lambda *a, **kw: None)
     state = {"pacer": FakePacer([True] * 20)}
@@ -176,7 +176,7 @@ def test_unconfigured_source_skips_to_next(env, monkeypatch):
     map_parse(monkeypatch)
     # Only one key configured; whichever shard is home, dispatch must
     # land on the configured one.
-    monkeypatch.setattr(H, "numbered_keys", lambda: [None, "K2", None])
+    monkeypatch.setattr(H, "numbered_keys", lambda home=None: [None, "K2", None])
     calls = script_transport(monkeypatch, [(200, {"result": 7}, None, None)])
     out = env["adapter"].call("getBalance", ["acct-u"])
     assert out["kind"] == "ok"
@@ -201,6 +201,6 @@ def test_stats_persist_without_key_material(env, monkeypatch):
 
 
 def test_all_sources_unconfigured(env, monkeypatch):
-    monkeypatch.setattr(H, "numbered_keys", lambda: [None, None, None])
+    monkeypatch.setattr(H, "numbered_keys", lambda home=None: [None, None, None])
     out = env["adapter"].call("getBalance", ["acct-s"])
     assert out["kind"] == "unconfigured"

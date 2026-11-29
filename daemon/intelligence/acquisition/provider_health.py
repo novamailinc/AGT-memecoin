@@ -23,6 +23,16 @@ Health states: ok | degraded | down | unconfigured.
                p95 latency > 5s
   ok:          otherwise
 
+Execution-path health (Phase 3, N1) is recorded under SEPARATE
+provider names — ``execution_helius`` / ``execution_public`` /
+``execution_unattributed`` — by ``broker/memecoin/execution/rpc.py``,
+using this same ``HealthMonitor``. Separate names are deliberate:
+folding execution calls into the router's ``helius``/``public``
+entries would make an execution outage look like a router outage
+(and vice versa). The durable file (``read_durable_statuses``)
+therefore surfaces execution health alongside router health, and
+``persist()`` merges writers so neither side erases the other.
+
 State is kept in-process (bounded sample lists) plus a small JSON
 alert file under FOREX_AGENT_HOME so the condition survives a
 restart and other processes can read it. No key material is ever
@@ -185,19 +195,48 @@ class HealthMonitor:
     # not state); latency_stats() restarts empty after a restore.
     # Never raises; a corrupt file restores to empty health.
     def persist(self):
+        """Persist this instance's provider counters to the durable
+        health file, MERGING with whatever is already there (Phase
+        3, N1).
+
+        Before N1 this overwrote the whole file with only this
+        instance's providers. That is unsafe once a second writer
+        exists: the execution path (``broker/memecoin/execution/
+        rpc.py``) keeps its own ``HealthMonitor`` for the
+        ``execution_*`` providers, and an overwriting persist from
+        either side would erase the other side's health — an
+        execution-path outage would vanish the next time the router
+        persisted, and vice versa. Merge therefore keeps every
+        provider already in the file and overwrites only the
+        providers this instance owns. A corrupt/missing existing
+        file falls back to writing this instance alone; persist
+        never raises.
+        """
         path = os.path.join(self.home, HEALTH_FILE)
+        merged = {}
+        try:
+            with open(path) as fh:
+                existing = json.load(fh)
+            if isinstance(existing, dict) and isinstance(
+                    existing.get("providers"), dict):
+                for name, rec in existing["providers"].items():
+                    if isinstance(rec, dict):
+                        merged[name] = rec
+        except (OSError, ValueError):
+            merged = {}
         data = {"ts": time.time(),
-                "providers": {name: {
-                    "configured": p.configured,
-                    "calls": p.calls, "errors": p.errors,
-                    "rpc_429s": p.rpc_429s,
-                    "wss_handshake_429s": p.wss_handshake_429s,
-                    "wss_subscription_429s": p.wss_subscription_429s,
-                    "timeouts": p.timeouts,
-                    "monthly_quota_down": p.monthly_quota_down,
-                    "last_success": p.last_success,
-                    "last_error": p.last_error}
-                    for name, p in self.providers.items()}}
+                "providers": merged}
+        for name, p in self.providers.items():
+            data["providers"][name] = {
+                "configured": p.configured,
+                "calls": p.calls, "errors": p.errors,
+                "rpc_429s": p.rpc_429s,
+                "wss_handshake_429s": p.wss_handshake_429s,
+                "wss_subscription_429s": p.wss_subscription_429s,
+                "timeouts": p.timeouts,
+                "monthly_quota_down": p.monthly_quota_down,
+                "last_success": p.last_success,
+                "last_error": p.last_error}
         tmp = "%s.tmp.%d" % (path, os.getpid())
         try:
             with open(tmp, "w") as fh:

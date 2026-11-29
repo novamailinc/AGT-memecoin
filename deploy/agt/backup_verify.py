@@ -16,11 +16,20 @@ it writes under $FOREX_AGENT_HOME/backups/):
      e. the killswitch shadow ``killswitch/state.json.bak`` exists;
      f. ``local.db`` is present, non-empty, and passes
         ``PRAGMA quick_check``;
-     g. ``intelligence_events.db``, when present, is non-empty and
-        passes ``PRAGMA quick_check`` (absence is a pass-with-note:
-        pre-coverage-fix archives and fresh deployments may not have
-        one);
-     h. ``verdict_ledger/*.jsonl``, when present, parse line by line
+     g. the canonical intelligence store ``intelligence/events.db``
+        is present, non-empty, and passes ``PRAGMA quick_check``
+        whenever the runtime has run (i.e. whenever any other
+        ``intelligence/`` state is in the archive); absence is a
+        pass-with-note only on a fresh deployment whose runtime
+        never ran. An archive carrying ONLY the legacy home-root
+        ``intelligence_events.db`` fails: it predates the N3
+        canonicalization and does not back up the live store.
+     h. the rest of the live ``intelligence/`` directory, when
+        present, is sound: ``fusion_shadow.db`` passes
+        ``PRAGMA quick_check`` and ``runtime_state.json`` /
+        ``status.json`` parse as JSON (absence of a sibling is a
+        pass-with-note);
+     i. ``verdict_ledger/*.jsonl``, when present, parse line by line
         (absence is a pass-with-note, same reason).
    Any failure fails the whole verify (exit 1) and is named in the
    report. The hourly backup job runs this right after the backup
@@ -186,35 +195,104 @@ def verify_archive(archive):
                 step("local_db_integrity", False,
                      "sqlite error: %s" % exc)
 
-        # Coverage additions (2026-11-22 audit): the intelligence
-        # event store, the verdict chain and the discovery recorder
-        # are now staged by forex-backup. Absence is a pass-with-note
-        # (a deployment may legitimately have none yet, and archives
-        # from before the coverage fix never contain them); a present
-        # but corrupt copy fails.
-        ev = os.path.join(tmp, "intelligence_events.db")
-        if not os.path.isfile(ev):
-            step("event_store_integrity", True,
-                 "no intelligence_events.db in archive (absence ok)")
-        elif os.path.getsize(ev) == 0:
-            step("event_store_integrity", False,
-                 "intelligence_events.db is empty in archive")
-        else:
+        # Coverage additions (N3/(r), 2026-11-28): the canonical
+        # live intelligence store is intelligence/events.db, and
+        # the whole live intelligence/ directory is staged by
+        # forex-backup. The runtime has run whenever ANY
+        # intelligence/ state is in the archive, so a missing
+        # canonical store then is a hard fail — it means the
+        # backup does not contain the state the runtime reads.
+        # Absence of the whole directory is a pass-with-note (a
+        # fresh deployment whose runtime never ran); a present
+        # but corrupt/empty copy fails.
+        def _sqlite_ok(path):
+            """(ok, detail) for a read-only quick_check of path."""
             try:
-                conn = sqlite3.connect("file:%s?mode=ro" % ev, uri=True,
-                                       timeout=10)
+                conn = sqlite3.connect("file:%s?mode=ro" % path,
+                                       uri=True, timeout=10)
                 try:
                     row = conn.execute("PRAGMA quick_check").fetchone()
                     ok = bool(row) and str(row[0]).lower() == "ok"
-                    step("event_store_integrity", ok,
-                         "quick_check=%s (%d bytes)" % (
-                             row[0] if row else None,
-                             os.path.getsize(ev)))
+                    return ok, "quick_check=%s (%d bytes)" % (
+                        row[0] if row else None, os.path.getsize(path))
                 finally:
                     conn.close()
             except sqlite3.Error as exc:
+                return False, "sqlite error: %s" % exc
+
+        intel = os.path.join(tmp, "intelligence")
+        ev = os.path.join(intel, "events.db")
+        fusion = os.path.join(intel, "fusion_shadow.db")
+        state_json = os.path.join(intel, "runtime_state.json")
+        status_json = os.path.join(intel, "status.json")
+        legacy = os.path.join(tmp, "intelligence_events.db")
+        runtime_markers = any(os.path.isfile(p) for p in
+                              (fusion, state_json, status_json))
+        if os.path.isfile(ev):
+            if os.path.getsize(ev) == 0:
                 step("event_store_integrity", False,
-                     "sqlite error: %s" % exc)
+                     "intelligence/events.db is empty in archive")
+            else:
+                ok, detail = _sqlite_ok(ev)
+                step("event_store_integrity", ok, detail)
+        elif runtime_markers:
+            step("event_store_integrity", False,
+                 "intelligence/ state present in archive but the "
+                 "canonical intelligence/events.db is missing — "
+                 "the backup does not contain the store the "
+                 "runtime reads")
+        elif os.path.isfile(legacy):
+            step("event_store_integrity", True,
+                 "no canonical intelligence/events.db in archive; "
+                 "legacy-only archive (see legacy_event_store_"
+                 "absent step)")
+        else:
+            step("event_store_integrity", True,
+                 "no intelligence/ state in archive (runtime never "
+                 "ran — absence ok)")
+        if not os.path.isfile(legacy):
+            step("legacy_event_store_absent", True,
+                 "no legacy intelligence_events.db in archive")
+        elif os.path.isfile(ev):
+            step("legacy_event_store_absent", True,
+                 "stale legacy intelligence_events.db present "
+                 "alongside the canonical store (ignored)")
+        else:
+            step("legacy_event_store_absent", False,
+                 "archive carries ONLY the legacy "
+                 "intelligence_events.db — it predates the N3 "
+                 "canonicalization and does not back up the live "
+                 "intelligence/events.db")
+        if not os.path.isdir(intel):
+            step("intelligence_dir_complete", True,
+                 "no intelligence/ in archive (runtime never ran)")
+        else:
+            problems = []
+            checked = []
+            if os.path.isfile(fusion):
+                checked.append("fusion_shadow.db")
+                if os.path.getsize(fusion) == 0:
+                    problems.append("fusion_shadow.db is empty")
+                else:
+                    ok, detail = _sqlite_ok(fusion)
+                    if not ok:
+                        problems.append(
+                            "fusion_shadow.db: %s" % detail)
+            for name, p in (("runtime_state.json", state_json),
+                            ("status.json", status_json)):
+                if os.path.isfile(p):
+                    checked.append(name)
+                    try:
+                        with open(p) as fh:
+                            json.load(fh)
+                    except (OSError, ValueError) as exc:
+                        problems.append("%s: %s" % (name, exc))
+            step("intelligence_dir_complete", not problems,
+                 "%d intelligence/ siblings checked%s" % (
+                     len(checked),
+                     ("; problems: " + "; ".join(problems))
+                     if problems else
+                     (" (none present)" if not checked else "")))
 
         vl = os.path.join(tmp, "verdict_ledger")
         if not os.path.isdir(vl):

@@ -1,8 +1,24 @@
 """Persistent logical-event store (Phase 8, 2026-11-22).
 
 Own SQLite DB file — NOT the 1.4 GB local.db — under the runtime
-home (``$FOREX_AGENT_HOME/intelligence_events.db``,
-default ``~/.forex-agent/intelligence_events.db``).
+home (``$FOREX_AGENT_HOME/intelligence/events.db``,
+default ``~/.forex-agent/intelligence/events.db``).
+
+CANONICAL PATH (Phase 3, N3 fix, 2026-11-28): the live store is
+``$FOREX_AGENT_HOME/intelligence/events.db`` — the same directory
+that holds the runtime's other live state (``fusion_shadow.db``,
+``runtime_state.json``, ``status.json``). This module owns that
+canonical path (``STATE_DIR`` / ``DEFAULT_DB_NAME`` /
+``default_db_path()``); the runtime, the backup script, the
+backup verifier and the restore drill all read it from here, so
+the backed-up store and the store the runtime reads can never
+drift apart again. The old home-root file
+``$FOREX_AGENT_HOME/intelligence_events.db`` is LEGACY: nothing
+in the live path ever wrote it (the runtime always passed an
+explicit ``intelligence/events.db`` path), it is no longer staged
+by ``scripts/forex-backup`` and no longer accepted by
+``backup_verify``. An operator who finds one may delete it once
+they have confirmed it holds no data the canonical store lacks.
 
 Discipline:
 - WAL mode with a checkpoint policy (``wal_autocheckpoint`` +
@@ -33,7 +49,17 @@ logger = logging.getLogger(
     "forex_agent.daemon.intelligence.events.event_store")
 
 SCHEMA_VERSION = 1
-DEFAULT_DB_NAME = "intelligence_events.db"
+# Canonical live-store layout (N3): $FOREX_AGENT_HOME/intelligence/
+# holds events.db plus the runtime's other live state. STATE_DIR /
+# DEFAULT_DB_NAME are the single source of truth for that layout:
+# daemon/intelligence/runtime.py imports them, and the backup /
+# verify / restore tooling stages and asserts the same path.
+STATE_DIR = "intelligence"
+DEFAULT_DB_NAME = "events.db"
+# Legacy home-root file, never written by the live runtime; kept
+# as a named constant only so tooling/docs can recognize (and
+# refuse) it. See the module docstring.
+LEGACY_DB_NAME = "intelligence_events.db"
 DEFAULT_RETENTION_DAYS = 30
 WAL_AUTOCHECKPOINT_PAGES = 1000
 
@@ -49,7 +75,17 @@ class CorruptStoreError(Exception):
 def default_db_path():
     home = os.environ.get("FOREX_AGENT_HOME") or os.path.join(
         os.path.expanduser("~"), ".forex-agent")
-    return os.path.join(home, DEFAULT_DB_NAME)
+    return os.path.join(home, STATE_DIR, DEFAULT_DB_NAME)
+
+
+def legacy_db_path():
+    """Path of the pre-canonicalization home-root store file.
+
+    Nothing live writes it; it exists only so callers can detect
+    (and refuse / warn about) a stale legacy copy."""
+    home = os.environ.get("FOREX_AGENT_HOME") or os.path.join(
+        os.path.expanduser("~"), ".forex-agent")
+    return os.path.join(home, LEGACY_DB_NAME)
 
 
 _SCHEMA = """
@@ -280,13 +316,20 @@ class EventStore(object):
     def delete_event(self, event_id):
         """Delete one event row (used only when a merge re-keys a
         preliminary event from its slot-less ID to its slotted
-        ID). Never used to silently discard records."""
+        ID). Never used to silently discard records. The durable
+        applied row for the same ID is deleted in the same
+        transaction, so a re-keyed event cannot leave an orphaned
+        applied_events row behind (same orphan class as prune,
+        N10)."""
         with self._lock:
             self._require_open()
             self._conn.execute(
                 "DELETE FROM events WHERE event_id=?", (event_id,))
             self._conn.execute(
                 "DELETE FROM disagreements WHERE event_id=?",
+                (event_id,))
+            self._conn.execute(
+                "DELETE FROM applied_events WHERE event_id=?",
                 (event_id,))
             self._conn.commit()
 
@@ -379,24 +422,61 @@ class EventStore(object):
         """Delete events older than ``cutoff_block_time`` (default:
         retention_days before now). NEVER deletes conflicting
         events or events without a block time. Returns the count
-        pruned and logs the run to prune_log."""
+        pruned and logs the run to prune_log.
+
+        N10 fix (2026-11-28): the pruned events' ``applied_events``
+        rows (and their ``disagreements`` rows) are deleted in the
+        SAME transaction, so prune can no longer orphan applied
+        rows the restart rebuild trusts, and the pruned event IDs
+        are logged (first 100 when the run is large). The rebuild
+        (``runtime.startup``) only ever rebuilds state from events
+        still present in ``events``, so deleting the applied row
+        of an event that is itself gone loses no rebuildable
+        state. There is deliberately NO per-position guard here:
+        the intelligence store carries no open-position linkage
+        (positions live in the lane ledgers, which no trading lane
+        currently reads from this pipeline), so no check against
+        "an event backing a still-open position" can be evaluated
+        inside this store — the 30-day retention window is the
+        guard, and any future position linkage must re-check
+        prune against it before pruning."""
         with self._lock:
             self._require_open()
             if cutoff_block_time is None:
                 cutoff_block_time = int(time.time()) - int(
                     self.retention_days * 86400)
+            pruned_ids = [r[0] for r in self._conn.execute(
+                "SELECT event_id FROM events WHERE block_time"
+                " IS NOT NULL AND block_time < ?"
+                " AND verification_status != 'conflicting'",
+                (cutoff_block_time,)).fetchall()]
             cur = self._conn.execute(
                 "DELETE FROM events WHERE block_time IS NOT NULL"
                 " AND block_time < ?"
                 " AND verification_status != 'conflicting'",
                 (cutoff_block_time,))
             pruned = cur.rowcount
+            if pruned_ids:
+                self._conn.executemany(
+                    "DELETE FROM applied_events WHERE event_id=?",
+                    [(eid,) for eid in pruned_ids])
+                self._conn.executemany(
+                    "DELETE FROM disagreements WHERE event_id=?",
+                    [(eid,) for eid in pruned_ids])
             self._conn.execute(
                 "INSERT INTO prune_log(pruned_at, cutoff_block_time,"
                 " pruned_count) VALUES (?,?,?)",
                 (time.time(), cutoff_block_time, pruned))
             self._conn.commit()
             self.checkpoint()
+            shown = pruned_ids[:100]
+            logger.info(
+                "prune: removed %d events older than block_time %d"
+                " (applied/disagreement rows removed in the same"
+                " transaction); event_ids=%s%s",
+                pruned, cutoff_block_time, shown,
+                " (+%d more)" % (len(pruned_ids) - len(shown))
+                if len(pruned_ids) > len(shown) else "")
             return pruned
 
     def prune_log_entries(self):
@@ -506,3 +586,11 @@ class EventStore(object):
                 "SELECT 1 FROM applied_events WHERE event_id=?",
                 (event_id,)).fetchone()
             return row is not None
+
+    def count_applied(self):
+        """Number of rows in the durable applied set (N10: lets
+        callers/tests assert prune does not orphan applied rows)."""
+        with self._lock:
+            self._require_open()
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM applied_events").fetchone()[0]

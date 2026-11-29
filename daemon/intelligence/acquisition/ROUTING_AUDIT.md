@@ -101,3 +101,40 @@ Phase 3. Each row records exactly why it cannot be routed yet.
   observations are REFUSED in both modes (paid-gated).
 - `provider_router.end_state_order()` is the public view of the
   end-state rules for the shadow program's cutover decisions.
+
+## 6. Cutover 2026-11-28 (Phase 3, N4 / (j) / (b))
+
+The end state above is now LIVE (Master Directive §9). What
+changed, and where the single source of truth lives:
+
+- Live mode: `end_state` (Alchemy-first). Chosen in exactly one
+  place — `provider_router.resolve_routing_mode()`: env
+  `AGT_ROUTING_MODE`, then `<home>/routing_mode.json`
+  (`{"routing_mode": "<mode>"}`), then the live default
+  `end_state`. Unknown values fail closed (ValueError). Every
+  live construction (`routine`, `AlchemyWorkload`,
+  `ProviderManager`, `ShadowObserver`) passes no mode and reads
+  that one setting; `helius_enabled` no longer selects a mode
+  (deprecated legacy bridge for explicit diagnostic callers only).
+- `revised_20261123` is reconciled, not retired: it is Alchemy-first
+  like end_state, PLUS Helius as a fallback for ordinary
+  workloads. Its pre-cutover Helius-first order is gone.
+  Independent verification still never includes Helius.
+- The Helius adapter is ALWAYS the revised per-key dispatch
+  (`providers/helius.py`): every served Helius call carries
+  `credential_source=keyN` on the single shared `helius_main`
+  account; the reserves-rotation path (usage recorded against
+  `helius_main` with no per-key visibility) no longer serves any
+  router call. Slot 1 keeps its legacy disk fallback
+  (`<home>/helius/api_key`); slots 2/3 are env-only. The three
+  numbered sources are NOT three independent billing accounts.
+- `ORDER_DEFAULT` / `ORDER_RECENT` are now Alchemy-first views of
+  the live default order. `deploy/agt/manifest.json` still says
+  "Helius is the live leg TODAY" — stale; the manifest is owned by
+  the (n) worker, not this change.
+- Evidence: `logs/phase3-n4-routing.md`; tests
+  `tests/test_routing_mode_single_source.py`,
+  `tests/test_revised_provider_allocation.py`,
+  `tests/test_budget_reservations.py`,
+  `tests/test_intelligence_providers_adapters.py`,
+  `tests/test_helius_no_bypass.py`.

@@ -114,6 +114,9 @@ class ShadowObserver:
             return None
         try:
             from .provider_router import ProviderRouter
+            # Deliberately NO explicit mode: the observer must judge
+            # the LIVE routing mode (the single source of truth in
+            # resolve_routing_mode()), not a diagnostic mode.
             self._router = ProviderRouter(home=self.home)
             return self._router
         except Exception:

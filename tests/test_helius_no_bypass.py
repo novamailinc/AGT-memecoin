@@ -67,7 +67,8 @@ ALLOWLIST = {
     "daemon/intelligence/acquisition/providers/base.py": (
         False, "generic JSON-RPC transport for all providers "
         "(Helius/Alchemy/Chainstack/public); pacing is the caller's "
-        "job — the Helius adapter goes through paced reserves.rpc"),
+        "job — the Helius adapter paces every send through the "
+        "shared-account pacer in its revised dispatch"),
     "daemon/launch_scanner/reserves.py": (
         True, "paced choke point: rpc() acquires a token before "
         "_rpc_attempt"),

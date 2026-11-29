@@ -2,9 +2,11 @@
 """Phase 3 tests — standardized provider adapters (providers/*).
 
 Plain script, no network: HTTP is driven through an injected fake
-opener; the Helius adapter is exercised via a stubbed reserves
-module (sys.modules) so no live transport is touched, plus one
-live-gated check in test_intelligence_router_live_helius.py.
+opener; the Helius adapter is exercised through that fake opener
+with numbered fixture keys (revised per-key dispatch, Phase 3
+N4/(b) — the adapter no longer delegates to the reserves
+transport), plus one live-gated check in
+test_intelligence_router_live_helius.py.
 
 Covers: one interface for all adapters (same contract keys),
 capability matching from provider_capabilities.py (Chainstack
@@ -286,69 +288,80 @@ os.remove(os.path.join(_fx_dir, "api_key"))
 check("chainstack unconfigured after FOREX_AGENT_HOME key removed",
       not make_adapter("chainstack", home=HOME).configured())
 
-# ---------------- Helius adapter via stubbed reserves (LAST) ----------------
-saved_pkg = sys.modules.get("daemon.launch_scanner")
-saved_res = sys.modules.get("daemon.launch_scanner.reserves")
-try:
-    fake_reserves = types.ModuleType("daemon.launch_scanner.reserves")
-    fake_reserves.rpc = lambda method, params, timeout=12: {"slot": 999}
-    fake_reserves.helius_rpc_typed = lambda method, params, timeout=12, **kw: (
-        {"slot": 999}, "ok", 1)
-    fake_reserves.rpc_url_pairs = lambda: [("https://mainnet.helius-rpc.com",
-                                            "k")]
-    fake_pkg = types.ModuleType("daemon.launch_scanner")
-    fake_pkg.__path__ = []
-    sys.modules["daemon.launch_scanner"] = fake_pkg
-    sys.modules["daemon.launch_scanner.reserves"] = fake_reserves
+# ---------------- Helius adapter: revised per-key dispatch (LAST) ----------------
+# Phase 3 N4/(b): the adapter is ALWAYS the revised dispatch — a
+# method/params shard picks ONE numbered key source, the result
+# carries credential_source=keyN, and there is no reserves
+# delegation left to stub. Fake opener + fixture keys, no network.
+import urllib.error
+from unittest.mock import patch as _patch
+from daemon.launch_scanner import helius_ratelimit as _rl
+for _i in (1, 2, 3):
+    os.environ["HELIUS_API_KEY_%d" % _i] = "fixture-source-%d" % _i
 
-    had = make_adapter("helius", home=HOME)
-    check("helius adapter configured when reserves holds keys",
+
+def _helius_transport(body, status=200, exc=None):
+    def _t(req, timeout=None):
+        if exc is not None:
+            raise exc
+        return FakeResp(body, status=status)
+    return _t
+
+
+with _patch.object(_rl, "pacer") as _p:
+    _p.return_value.acquire.return_value = True
+    had = make_adapter("helius", home=HOME,
+                       transport=_helius_transport(
+                           {"jsonrpc": "2.0", "id": 1,
+                            "result": {"slot": 999}}))
+    check("helius adapter configured when numbered keys are set",
           had.configured())
     res_h = had.call("getSlot", [])
-    check("helius adapter delegates to reserves.helius_rpc_typed (stubbed)",
+    check("helius adapter serves via revised dispatch with per-key "
+          "attribution (credential_source=keyN, account helius_main)",
           res_h["kind"] == "ok" and res_h["result"] == {"slot": 999}
-          and res_h["provider"] == "helius")
+          and res_h["provider"] == "helius"
+          and res_h.get("credential_source") in ("key1", "key2", "key3")
+          and res_h.get("account") == "helius_main")
 
-    fake_reserves.helius_rpc_typed = lambda method, params, timeout=12, **kw: (
-        None, "null", 1)
+    had._transport = _helius_transport(
+        {"jsonrpc": "2.0", "id": 1, "result": None})
     res_null = had.call("getSlot", [])
     check("helius adapter: null answer -> kind ok, null payload "
           "(an answer, not an outage; 2026-11-22 null-vs-error)",
           res_null["kind"] == "ok" and res_null["result"] is None)
 
-    fake_reserves.helius_rpc_typed = lambda method, params, timeout=12, **kw: (
-        None, "error", 1)
-    res_none = had.call("getSlot", [])
-    check("helius adapter: transport failure -> kind error",
-          res_none["kind"] == "error")
-
-    fake_reserves.helius_rpc_typed = lambda method, params, timeout=12, **kw: (
-        None, "rate_limited", 1)
+    had._transport = _helius_transport(
+        {"jsonrpc": "2.0", "id": 1,
+         "error": {"code": 429, "message": "too many requests"}},
+        status=429)
     res_rl = had.call("getSlot", [])
     check("helius adapter: answered 429 -> kind rate_limited "
           "(answered, failover-eligible, never unknown; 2026-11-24 v6)",
           res_rl["kind"] == "rate_limited"
           and res_rl.get("outcome_unknown") is not True
-          and res_rl.get("transport_attempts") == 1)
+          and res_rl.get("transport_attempts") == 1
+          and res_rl.get("credential_source") in ("key1", "key2", "key3"))
 
-    def _boom(method, params, timeout=12, **kw):
-        raise RuntimeError("boom")
-    fake_reserves.helius_rpc_typed = _boom
-    check("helius adapter: reserves raising -> kind error, no raise",
-          had.call("getSlot", []).kind == "error")
+    had._transport = _helius_transport(
+        None, exc=urllib.error.URLError("boom"))
+    # Fresh home: the answered 429 above placed a real shared-account
+    # hold on HOME, so this call needs an unheld home to reach the
+    # transport at all (the hold doing its job, not a test artifact).
+    import tempfile as _tf
+    had_err = make_adapter("helius", home=_tf.mkdtemp(prefix="acq_adapters_err_"),
+                           transport=had._transport)
+    res_err = had_err.call("getSlot", [])
+    check("helius adapter: transport failure -> kind error, "
+          "outcome unknown (fail closed, never retried)",
+          res_err["kind"] == "error"
+          and res_err.get("outcome_unknown") is True)
 
-    fake_reserves.rpc_url_pairs = lambda: []
-    check("helius adapter unconfigured when reserves holds no keys",
-          not had.configured())
-finally:
-    if saved_pkg is None:
-        sys.modules.pop("daemon.launch_scanner", None)
-    else:
-        sys.modules["daemon.launch_scanner"] = saved_pkg
-    if saved_res is None:
-        sys.modules.pop("daemon.launch_scanner.reserves", None)
-    else:
-        sys.modules["daemon.launch_scanner.reserves"] = saved_res
+for _i in (1, 2, 3):
+    del os.environ["HELIUS_API_KEY_%d" % _i]
+os.environ.pop("HELIUS_API_KEY", None)
+check("helius adapter unconfigured when no numbered key is set",
+      not make_adapter("helius", home=HOME).configured())
 
 print("\n%d checks, %d failed" % (total[0], len(fails)))
 if fails:

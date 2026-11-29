@@ -755,7 +755,7 @@ def run_phase10_suite(repo_root, calls_route=200, calls_router=30,
     base_sig = tx_create["transaction"]["signatures"][0]
     base_slot = tx_create["slot"]
     home = tempfile.mkdtemp(prefix="phase10_events_")
-    store = EventStore(os.path.join(home, "intelligence_events.db")).open()
+    store = EventStore(os.path.join(home, "intelligence", "events.db")).open()
     processor = EventProcessor(store)
     observations = []
     for i in range(pipeline_events):

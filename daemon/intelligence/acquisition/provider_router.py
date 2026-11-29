@@ -36,11 +36,17 @@ Routing rules (§8 + the validated end-state allocation):
   Preprocessed Transactions is PAID-gated on Free (paid plans
   only, 0.1 credits/message). Recorded as disabled; never enabled.
 
-SHADOW PHASE: Helius is the live leg TODAY and stays live until
-benchmarks prove the new allocation per workload. While
-``helius_enabled`` is True, Helius leads the candidate order for
-P0–P2 work and is the last resort for P3 work. When False, Helius
-is absent from every order (end state).
+SHADOW PHASE: Helius was the live leg until 2026-11-28 and stays
+available as an explicit diagnostic mode. The LIVE mode is
+``end_state`` (Alchemy-first, per Master Directive §9: Alchemy is
+primary routine acquisition, Chainstack complementary, Helius
+selective enriched intelligence only). The live mode is chosen in
+exactly ONE place — ``resolve_routing_mode()`` below, read by every
+``ProviderRouter`` construction that does not pass an explicit
+``mode`` (diagnostics, benchmarks and tests may pass one explicitly;
+that is an explicit choice, never an implicit default). See
+``LIVE_ROUTING_MODE`` and the ``AGT_ROUTING_MODE`` documentation
+with the mode constants.
 
 Helius P0–P3 prioritization (§7):
 - P0: preprocessed observations (REFUSED — paid-gated) + high-value
@@ -157,20 +163,93 @@ WORKLOAD_TIMEOUTS = {
 # Routing modes (Phase 3). The mode is the ONE switch that decides
 # which allocation the router enforces — there is no second copy of
 # the rules anywhere else.
-#   "shadow"    — Helius is the live leg and leads P0–P2 work (the
-#                 mode this program runs in; Alchemy/Chainstack
-#                 carry NO live workload).
+#   "shadow"    — Helius leads P0–P2 work (diagnostic mode only;
+#                 NOT live since 2026-11-28). Alchemy/Chainstack
+#                 carry no live workload in this mode.
 #   "end_state" — Alchemy-first (routine reads, signature history,
 #                 routine recovery), Chainstack for recent reads +
 #                 independent verification, Helius ONLY for its
 #                 specialised products (Parsed Streams / Parsed
-#                 Events). Built and unit-tested in Phase 3; the
-#                 shadow program owns any cutover, workload by
-#                 workload, on evidence.
+#                 Events). THE LIVE MODE (Master Directive §9).
+#   "revised_20261123" — Alchemy-first like end_state, PLUS Helius
+#                 as a fallback for ordinary workloads (per-key
+#                 attributed, never the primary). Kept as an explicit
+#                 diagnostic/transition mode; it is NOT the live mode.
+#                 Its pre-2026-11-28 Helius-first order was retired
+#                 by the §9 cutover — see route().
 ROUTING_MODE_SHADOW = "shadow"
 ROUTING_MODE_END_STATE = "end_state"
 ROUTING_MODE_REVISED = "revised_20261123"
 ROUTING_MODES = (ROUTING_MODE_SHADOW, ROUTING_MODE_END_STATE, ROUTING_MODE_REVISED)
+
+# ---------------------------------------------------------------------------
+# Single source of truth for the live routing mode (Phase 3, N4)
+# ---------------------------------------------------------------------------
+# THE live mode is end_state (Alchemy-first, Directive §9). It is
+# chosen in exactly one place — resolve_routing_mode() — which every
+# ProviderRouter construction without an explicit mode= reads.
+# Precedence (first set wins; unknown values fail closed with
+# ValueError, never silently fall back to another mode):
+#   1. an explicit mode= argument to ProviderRouter (diagnostics,
+#      benchmarks, tests — an explicit choice, not a default);
+#   2. env var AGT_ROUTING_MODE;
+#   3. config file <home>/routing_mode.json, {"routing_mode": "<mode>"}
+#      (home = the router home, else FOREX_AGENT_HOME, else
+#      ~/.forex-agent) — the file is the durable operator setting
+#      for deployments where the environment cannot carry it;
+#   4. LIVE_ROUTING_MODE below (end_state).
+# The only legitimate per-workload exceptions to the live order are
+# declared inside the router itself (route(): independent
+# verification never includes Helius; normal scanning is
+# Alchemy-only-first) — never per construction site. Any workload
+# that legitimately needs a different order must be declared here,
+# in this one setting / in route(), not by constructing a second
+# router with a different mode.
+ROUTING_MODE_ENV_VAR = "AGT_ROUTING_MODE"
+ROUTING_MODE_FILE = "routing_mode.json"
+LIVE_ROUTING_MODE = ROUTING_MODE_END_STATE
+
+
+def resolve_routing_mode(explicit=None, home=None):
+    """The single source of truth for the live routing mode.
+
+    See the precedence note above. Raises ValueError on any unknown
+    mode value from any source (fail closed — a typo in the operator
+    setting must never silently select a different allocation).
+    """
+    if explicit is not None:
+        if explicit not in ROUTING_MODES:
+            raise ValueError("unknown routing mode %r" % (explicit,))
+        return explicit
+    env_value = (os.environ.get(ROUTING_MODE_ENV_VAR) or "").strip()
+    if env_value:
+        if env_value not in ROUTING_MODES:
+            raise ValueError(
+                "unknown routing mode %r in %s"
+                % (env_value, ROUTING_MODE_ENV_VAR))
+        return env_value
+    root = home or os.environ.get("FOREX_AGENT_HOME") or \
+        os.path.expanduser("~/.forex-agent")
+    path = os.path.join(str(root), ROUTING_MODE_FILE)
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, ValueError):
+            # A present-but-unparseable config file is an operator
+            # error: fail closed rather than silently running on the
+            # default while the operator believes they set a mode.
+            raise ValueError(
+                "unparseable %s: %s" % (path, exc))
+        return LIVE_ROUTING_MODE
+    value = (data or {}).get("routing_mode")
+    if value is None:
+        return LIVE_ROUTING_MODE
+    value = str(value).strip()
+    if value not in ROUTING_MODES:
+        raise ValueError(
+            "unknown routing mode %r in %s" % (value, path))
+    return value
 
 # Helius priorities.
 P0 = "P0"
@@ -359,7 +438,8 @@ def _end_state_order(workload, method, hints, window_slots=None):
 
 def end_state_order(workload, method, hints=None, window_slots=None):
     """The Alchemy-first candidate order for one workload (the
-    end-state allocation, built in Phase 3, NOT cut over).
+    end-state allocation — THE LIVE MODE since 2026-11-28,
+    Directive §9).
 
     Routine account/tx reads, signature history and routine
     recovery go Alchemy-first; Chainstack serves recent reads and
@@ -417,9 +497,11 @@ def failover_order(method, helius_enabled=True):
     return candidate_order(workload, method, {}, helius_enabled, prio)
 
 
-# Backwards-compatible order constants (views, not decisions).
-ORDER_DEFAULT = ["helius", "alchemy", "public"]
-ORDER_RECENT = ["helius", "alchemy", "chainstack", "public"]
+# Backwards-compatible order constants (views of the LIVE
+# end-state default order, not decisions). The pre-2026-11-28
+# Helius-first values were retired with the §9 cutover.
+ORDER_DEFAULT = ["alchemy", "helius", "public"]
+ORDER_RECENT = ["alchemy", "helius", "chainstack", "public"]
 
 
 # ---------------------------------------------------------------------------
@@ -593,8 +675,8 @@ def fallback_difference(primary, serving, method, workload):
                 "only; below firstAvailable+5000 would be archive "
                 "(-32002 on Developer) — completeness may differ")
     if primary == "alchemy" and serving == "helius":
-        return ("live Helius leg served instead of Alchemy (shadow "
-                "phase); same standard-RPC data")
+        return ("Helius served instead of Alchemy (Helius fallback "
+                "serve in revised mode); same standard-RPC data")
     return ("served by %s instead of primary %s; provider "
             "capabilities differ — see provider_capabilities.py"
             % (serving, primary))
@@ -606,25 +688,41 @@ def fallback_difference(primary, serving, method, workload):
 class ProviderRouter:
     """The central routing layer. See the module docstring."""
 
-    def __init__(self, home=None, helius_enabled=False, transport=None,
+    def __init__(self, home=None, helius_enabled=None, transport=None,
                  chainstack_recent_window_slots=None, cache=None,
                  usage_tracker=None, health=None, now=None,
                  mode=None):
-        """mode="shadow": explicit diagnostics with Helius leading.
-        mode="end_state" (default): Alchemy-first, Helius absent from ordinary
-        routing (specialised products only). When mode is None (the
-        default) it is DERIVED from ``helius_enabled`` — True ->
-        shadow, False -> end_state — so the pre-Phase-3
-        ``helius_enabled=False`` contract (used by the router,
-        workload, and benchmark suites) keeps working unchanged.
-        An explicit mode wins over helius_enabled; a mismatch is
+        """mode: explicit routing mode (see resolve_routing_mode()).
+
+        When mode is None and helius_enabled is None (the default),
+        the mode comes from the single source of truth —
+        resolve_routing_mode() (env AGT_ROUTING_MODE, then
+        <home>/routing_mode.json, then the live default end_state).
+        Every live construction uses this path, so the live mode is
+        chosen in exactly one place.
+
+        helius_enabled is a DEPRECATED legacy selector, kept only so
+        diagnostics, benchmarks and existing tests that pass it
+        explicitly keep working: when mode is None and
+        helius_enabled is given, True -> shadow, False ->
+        end_state. New code must not pass it — pass mode= explicitly
+        or pass neither and let the single source decide. An
+        explicit mode wins over helius_enabled; a mismatch is
         logged, never silently reinterpreted."""
-        if mode is None:
+        if mode is None and helius_enabled is None:
+            mode = resolve_routing_mode(home=home)
+        elif mode is None:
+            logger.warning(
+                "provider router: helius_enabled=%r is a deprecated "
+                "mode selector; pass mode= explicitly or neither "
+                "and let resolve_routing_mode() decide",
+                helius_enabled)
             mode = (ROUTING_MODE_SHADOW if helius_enabled
                     else ROUTING_MODE_END_STATE)
         if mode not in ROUTING_MODES:
             raise ValueError("unknown routing mode %r" % (mode,))
-        if (mode != ROUTING_MODE_END_STATE) != bool(helius_enabled):
+        if helius_enabled is not None and \
+                (mode != ROUTING_MODE_END_STATE) != bool(helius_enabled):
             logger.warning(
                 "provider router: mode=%r disagrees with "
                 "helius_enabled=%r; mode wins", mode, helius_enabled)
@@ -670,7 +768,12 @@ class ProviderRouter:
         if provider not in self._adapters:
             self._adapters[provider] = rpc_mod.make_adapter(
                 provider, home=self.home, transport=self._transport)
-        if provider == 'helius' and self.mode == ROUTING_MODE_REVISED:
+        if provider == 'helius':
+            # (b) / N4: the Helius adapter is ALWAYS the revised
+            # per-key adapter, in every mode — the non-revised
+            # reserves-rotation path (usage recorded against
+            # helius_main with no per-key visibility) no longer
+            # serves any router call. See providers/helius.py.
             self._adapters[provider].revised = True
         return self._adapters[provider]
 
@@ -726,6 +829,15 @@ class ProviderRouter:
                                 self.helius_enabled, prio,
                                 self.chainstack_recent_window_slots)
         if self.mode == ROUTING_MODE_REVISED:
+            # Reconciled with the Alchemy-first end_state (2026-11-28,
+            # Directive §9): revised is end_state PLUS Helius as a
+            # fallback for ordinary workloads — never the primary.
+            # The pre-cutover Helius-first order
+            # (['helius','alchemy',...]) is retired. Helius serves
+            # here only through the revised per-key adapter (see
+            # _adapter()), so a fallback serve still carries
+            # credential_source=keyN. Independent verification never
+            # includes Helius (it is the subject, not the verifier).
             covers=chainstack_window_covers(hints,self.chainstack_recent_window_slots)
             if workload == INDEPENDENT_VERIFICATION:
                 order = ['chainstack','alchemy','public'] if (covers or method not in ('getTransaction','getBlock','getSignaturesForAddress')) else ['alchemy','public']
@@ -735,10 +847,18 @@ class ProviderRouter:
                     order.append('chainstack')
                 order += ['helius','public']
             elif workload not in (COMPLEX_TX_PARSE,PARSED_TX_STREAM):
-                order = ['helius','alchemy']
-                if workload == ROUTINE_ACCOUNT or covers:
-                    order.append('chainstack')
-                order.append('public')
+                # Derive from the end-state order directly (NOT from
+                # candidate_order above, which prepends Helius for
+                # helius_enabled modes) and add Helius once, as a
+                # fallback immediately before public.
+                order = _end_state_order(
+                    workload, method, hints,
+                    self.chainstack_recent_window_slots)
+                if 'public' in order:
+                    i = order.index('public')
+                    order = order[:i] + ['helius'] + order[i:]
+                else:
+                    order = order + ['helius']
         # Capability + configured filtering happens in call(); route()
         # reports the preference order. A refused Helius-only
         # workload has an empty order here.

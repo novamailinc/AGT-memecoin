@@ -7,14 +7,18 @@ keeps NO hardcoded routing of its own (``failover_order`` below is
 the router's function, re-exported for compatibility; the ORDER_*
 constants are views of the router's rules, not a second copy).
 
-Failover order per workload (shadow phase — Helius is live):
-  default: helius -> alchemy -> public   (chainstack only for the
-    recent-read subset; it never receives getSignaturesForAddress)
-  safety screening: helius -> alchemy -> public
-  recent reads (getSlot/getBalance/getAccountInfo/...): helius ->
-    alchemy -> chainstack -> public
+Failover order per workload (live end_state, Directive §9 —
+Alchemy-first; Helius only for its specialised products, or as a
+fallback in the explicit revised diagnostic mode):
+  default: alchemy -> chainstack -> public (helius only for
+    specialised workloads; revised mode adds it as a fallback
+    before public)
+  safety screening: alchemy -> chainstack -> public
+  recent reads (getSlot/getBalance/getAccountInfo/...): alchemy ->
+    chainstack -> public
 The scheduler paces every non-Helius attempt; Helius attempts go
-through the existing reserves transport (which paces itself).
+through the revised per-key adapter (shared-account pacer, one
+token per attempt).
 
 Nothing here sends a shadow call: shadow comparison is shadow.py's
 job, and it calls providers directly so the live path is untouched.
@@ -111,9 +115,14 @@ class ProviderStats:
 
 class ProviderManager:
     """Provider lifecycle + stats. All selection delegates to the
-    central router (``provider_router.ProviderRouter``)."""
+    central router (``provider_router.ProviderRouter``). The router
+    is built from the single routing-mode source of truth
+    (``resolve_routing_mode()``) unless one is injected or an
+    explicit mode is passed; ``helius_enabled`` is a deprecated
+    legacy selector (True -> shadow, False -> end_state) kept only
+    for explicit diagnostic callers."""
 
-    def __init__(self, home=None, helius_enabled=False, transport=None,
+    def __init__(self, home=None, helius_enabled=None, transport=None,
                  router=None):
         self.home = home
         self.helius_enabled = helius_enabled

@@ -55,7 +55,7 @@ def load_fixture(name):
 
 def temp_store():
     tmpdir = tempfile.mkdtemp(prefix="intelligence-durable-")
-    return EventStore(os.path.join(tmpdir, "intelligence_events.db"))
+    return EventStore(os.path.join(tmpdir, "intelligence", "events.db"))
 
 
 # --- store-level applied set -------------------------------------------

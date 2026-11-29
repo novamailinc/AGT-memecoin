@@ -268,7 +268,7 @@ tx_create = (tx_create.get("transaction") or tx_create.get("rpc_result")
 base_sig = tx_create["transaction"]["signatures"][0]
 base_slot = tx_create["slot"]
 home = tempfile.mkdtemp(prefix="bench_test_events_")
-store = EventStore(os.path.join(home, "intelligence_events.db")).open()
+store = EventStore(os.path.join(home, "intelligence", "events.db")).open()
 processor = EventProcessor(store)
 observations = []
 for i in range(20):

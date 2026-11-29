@@ -28,11 +28,20 @@ Steps:
   6. ledgers_parse — every *_ledger.json, live10_demo_ledger.json
      and killswitch/state.json parses.
   7. killswitch_shadow — killswitch/state.json.bak exists.
-  8. balances_match — bankrolls per lane + Live10 lane balances
+  8. intelligence_store — the canonical live store
+     ``intelligence/events.db`` (N3) is present in the restored
+     home and passes ``PRAGMA quick_check`` whenever the archive
+     carried any intelligence/ state; an archive carrying only
+     the legacy home-root ``intelligence_events.db`` fails this
+     step (it cannot restore the store the runtime reads), and
+     an archive with no intelligence state at all passes with a
+     named note. ``intelligence/`` restores at its live path —
+     no layout normalization is needed for it (unlike local.db).
+  9. balances_match — bankrolls per lane + Live10 lane balances
      match the --expected snapshot (recorded before the stop);
      skipped with a named reason when no --expected is given.
-  9. db_check — db_init.py --check passes on the restored home.
- 10. deployment_starts — credentials --preflight passes (env
+ 10. db_check — db_init.py --check passes on the restored home.
+ 11. deployment_starts — credentials --preflight passes (env
      passed through) and the status dashboard answers /health
      against the restored home. This proves the restored copy
      boots; it does NOT prove new closes (that needs the traders
@@ -184,7 +193,60 @@ class Drill(object):
                   "killswitch/state.json.bak present"
                   if os.path.isfile(shadow)
                   else "killswitch shadow missing")
-        # 8. balances match the pre-stop snapshot
+        # 8. intelligence store (N3): the canonical live store
+        # must survive the restore at its live path. The archive
+        # stages intelligence/ at its live layout, so no layout
+        # normalization is needed here — the check is presence +
+        # integrity of intelligence/events.db in the restored
+        # home whenever the archive carried any intelligence/
+        # state at all.
+        intel = os.path.join(self.home, "intelligence")
+        ev = os.path.join(intel, "events.db")
+        legacy = os.path.join(self.home, "intelligence_events.db")
+        archive_had_intel = any(
+            n.startswith("./intelligence/")
+            or n.startswith("intelligence/")
+            for n in members)
+        if os.path.isfile(ev):
+            if os.path.getsize(ev) == 0:
+                self.step("intelligence_store", False,
+                          "intelligence/events.db restored but empty")
+            else:
+                try:
+                    conn = sqlite3.connect(
+                        "file:%s?mode=ro" % ev, uri=True, timeout=10)
+                    try:
+                        row = conn.execute(
+                            "PRAGMA quick_check").fetchone()
+                        ok = bool(row) and str(row[0]).lower() == "ok"
+                        self.step(
+                            "intelligence_store", ok,
+                            "intelligence/events.db quick_check=%s "
+                            "(%d bytes, at live path — no layout "
+                            "normalization needed)" % (
+                                row[0] if row else None,
+                                os.path.getsize(ev)))
+                    finally:
+                        conn.close()
+                except sqlite3.Error as exc:
+                    self.step("intelligence_store", False,
+                              "sqlite error on restored "
+                              "intelligence/events.db: %s" % exc)
+        elif os.path.isfile(legacy):
+            self.step("intelligence_store", False,
+                      "restored home has ONLY the legacy "
+                      "intelligence_events.db — the archive predates "
+                      "the N3 canonicalization and cannot restore "
+                      "the store the runtime reads")
+        elif archive_had_intel:
+            self.step("intelligence_store", False,
+                      "archive carried intelligence/ state but no "
+                      "intelligence/events.db survived the restore")
+        else:
+            self.step("intelligence_store", True,
+                      "SKIPPED — no intelligence/ state in archive "
+                      "(runtime never ran)")
+        # 9. balances match the pre-stop snapshot
         if self.expected is None:
             self.step("balances_match", True,
                       "SKIPPED — no --expected snapshot given "
@@ -222,7 +284,7 @@ class Drill(object):
             self.step("balances_match", not mismatches,
                       "all balances match the pre-stop snapshot"
                       if not mismatches else "; ".join(mismatches))
-        # 9. db check on the restored home
+        # 10. db check on the restored home
         proc = subprocess.run(
             [sys.executable, os.path.join(AGT, "db_init.py"),
              "--home", self.home, "--check"],
@@ -231,7 +293,7 @@ class Drill(object):
                   (proc.stdout + proc.stderr).strip().splitlines()[-1]
                   if (proc.stdout + proc.stderr).strip() else
                   "db_init --check rc=%d" % proc.returncode)
-        # 10. deployment starts from the restored copy: preflight +
+        # 11. deployment starts from the restored copy: preflight +
         # dashboard /health against the restored home.
         env = dict(os.environ)
         env["FOREX_AGENT_HOME"] = self.home

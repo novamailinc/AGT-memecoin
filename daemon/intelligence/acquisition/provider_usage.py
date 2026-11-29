@@ -274,7 +274,7 @@ class UsageStore:
     def record(self, account, provider, method, workload, priority,
                helius_priority=None, cost=None, kind="ok", elapsed=0.0,
                cached=False, fallback=False, fallback_difference=None,
-               ts=None, strict=False):
+               ts=None, strict=False, credential_source=None):
         """Record one serviced request. Returns the updated account
         record (or None when the store was unavailable). The journal
         line is appended even when the counters cannot be updated.
@@ -283,6 +283,16 @@ class UsageStore:
         (credits/CU/RU) or None when UNVERIFIED/uncached — an
         unknown cost is recorded as unknown (cost_spent unchanged),
         never assumed to be 0 or 1.
+
+        ``credential_source`` (Phase 3, N1 — additive, optional) is
+        the key/credential source that served the call, recorded in
+        the journal line only (never a credential value: a source
+        label such as ``"helius_main"`` or ``"none (keyless)"``).
+        Callers that cannot determine which key served a call pass
+        an explicit ``"unattributed"``-style label — never omit the
+        field and leave the attribution ambiguous. Omitted (None)
+        by pre-N1 callers: the journal line simply carries no
+        credential_source key, as before.
         """
         # All Helius credentials/writers share one allowance. Ordinary
         # RPC writers must obey the same preservation contract as streams;
@@ -305,6 +315,8 @@ class UsageStore:
             "fallback": bool(fallback),
             "fallback_difference": fallback_difference,
         }
+        if credential_source is not None:
+            entry["credential_source"] = credential_source
         if account == "helius_main":
             entry["account_note"] = (
                 "reserves.rpc rotates Helius key sources internally; "

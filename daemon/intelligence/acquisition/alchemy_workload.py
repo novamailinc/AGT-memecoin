@@ -107,13 +107,17 @@ class AlchemyWorkload:
     """Routine acquisition entry points, Alchemy-first via the router.
 
     ``router`` may be injected (tests inject a router over a fake
-    transport); otherwise one is built with ``helius_enabled``
-    (default True = shadow phase, Helius still the live leg).
-    ``home`` is passed through to the router (quota state + usage
-    store location).
+    transport); otherwise one is built from the single routing-mode
+    source of truth (``provider_router.resolve_routing_mode()`` —
+    env AGT_ROUTING_MODE, then <home>/routing_mode.json, then the
+    live default end_state). ``helius_enabled`` is a deprecated
+    legacy selector (True -> shadow, False -> end_state), kept only
+    for explicit diagnostic callers; new code passes neither it
+    nor a mode. ``home`` is passed through to the router (quota
+    state + usage store location).
     """
 
-    def __init__(self, router=None, home=None, helius_enabled=False,
+    def __init__(self, router=None, home=None, helius_enabled=None,
                  transport=None, now=None):
         if router is not None:
             self.router = router
@@ -130,9 +134,10 @@ class AlchemyWorkload:
     # -- routing visibility (read-only views of the router's rules) ---
     def route_preview(self, method, priority=PRIORITY_CARD, hints=None):
         """What the router would do for this method — its decision,
-        not ours. ``primary`` is Alchemy in the end state
-        (``helius_enabled=False``); in the shadow phase it is the
-        live Helius leg for P0-P2 work."""
+        not ours. ``primary`` is Alchemy in the live end_state
+        mode; an explicitly-constructed shadow/revised router
+        reports its own order (diagnostic only — the live mode is
+        chosen in exactly one place, resolve_routing_mode())."""
         return self.router.route(method, priority=priority, hints=hints)
 
     def verify_methods(self):

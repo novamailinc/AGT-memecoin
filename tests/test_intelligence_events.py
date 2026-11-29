@@ -114,7 +114,7 @@ def helius_parsed_from_fixture(tx, htype, amount_scale=1):
 
 def temp_store():
     tmpdir = tempfile.mkdtemp(prefix="intelligence-events-")
-    return EventStore(os.path.join(tmpdir, "intelligence_events.db"))
+    return EventStore(os.path.join(tmpdir, "intelligence", "events.db"))
 
 
 # ---------------------------------------------------------------- models

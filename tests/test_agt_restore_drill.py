@@ -143,14 +143,38 @@ def _fixture_home(tmp):
     with open(os.path.join(home, "launch_scanner",
                            "registry.json"), "w") as fh:
         json.dump({"wallets": []}, fh)
-    # Coverage fixtures (2026-11-22 audit): the intelligence event
-    # store, the verdict chain and the discovery recorder — the
-    # three state families the backup coverage fix added.
-    ev = sqlite3.connect(os.path.join(home, "intelligence_events.db"))
-    with ev:
-        ev.execute("CREATE TABLE events (event_id TEXT PRIMARY KEY)")
-        ev.execute("INSERT INTO events VALUES ('e1')")
-    ev.close()
+    # Coverage fixtures (N3, 2026-11-28): the canonical live
+    # intelligence/ directory — the event store at its live path
+    # (with one applied event, so the restore must preserve the
+    # durable applied set), the fusion journal, and the runtime
+    # state/status JSON the verifier treats as "runtime has run"
+    # markers. The legacy home-root intelligence_events.db is
+    # deliberately NOT created: nothing live writes it.
+    # The drill script runs with tests/ on sys.path, not the repo
+    # root; put REPO on it so the fixture can build real
+    # intelligence state with the repo's own store/journal.
+    if REPO not in sys.path:
+        sys.path.insert(0, REPO)
+    from daemon.intelligence.events import EventStore, LogicalEvent
+    from daemon.intelligence.signals.decision_journal import \
+        DecisionJournal
+    intel = os.path.join(home, "intelligence")
+    os.makedirs(intel, exist_ok=True)
+    ev_store = EventStore(os.path.join(intel, "events.db")).open()
+    _ev = LogicalEvent(signature="e1sig", slot=1,
+                       block_time=int(NOW), event_type="token_created",
+                       verification_status="verified",
+                       lifecycle_status="confirmed",
+                       normalized_accounts={"mint": "M1"})
+    ev_store.upsert_event(_ev)
+    ev_store.mark_applied(_ev.event_id)
+    ev_store.close()
+    DecisionJournal(os.path.join(intel,
+                                 "fusion_shadow.db")).open().close()
+    with open(os.path.join(intel, "runtime_state.json"), "w") as fh:
+        json.dump({"state": "ok"}, fh)
+    with open(os.path.join(intel, "status.json"), "w") as fh:
+        json.dump({"state": "ok"}, fh)
     os.makedirs(os.path.join(home, "verdict_ledger"), exist_ok=True)
     with open(os.path.join(home, "verdict_ledger",
                            "events.jsonl"), "w") as fh:
@@ -213,9 +237,12 @@ with tempfile.TemporaryDirectory() as tmp:
         check("drill: fixture archive stores local.db at its root "
               "(live layout quirk)",
               "./local.db" in names or "local.db" in names)
-        check("drill: archive carries the event store, verdict "
-              "ledger and recorder (2026-11-22 coverage fix)",
-              any(n.endswith("intelligence_events.db") for n in names)
+        check("drill: archive carries the canonical event store "
+              "(intelligence/events.db), verdict ledger and "
+              "recorder (N3, 2026-11-28)",
+              any(n.endswith("intelligence/events.db") for n in names)
+              and not any(n.endswith("intelligence_events.db")
+                          for n in names)
               and any("verdict_ledger/events.jsonl" in n
                       for n in names)
               and any("recorder/events-20261122.jsonl" in n
@@ -284,6 +311,34 @@ with tempfile.TemporaryDirectory() as tmp:
         check("backup_verify: credential material in archive fails",
               proc.returncode != 0
               and "no_credential_material" in proc.stdout)
+        # Negative: an archive carrying ONLY the legacy store
+        # fails — it predates the N3 canonicalization and does
+        # not back up the live store. Built from the good archive
+        # by swapping intelligence/ out for the legacy file.
+        legacy_only = os.path.join(tmp, "legacy-only.tar.gz")
+        _extract = os.path.join(tmp, "legacy-extract")
+        with tarfile.open(archive, "r:gz") as tf:
+            tf.extractall(_extract)
+        shutil.rmtree(os.path.join(_extract, "intelligence"))
+        _lev = sqlite3.connect(os.path.join(
+            _extract, "intelligence_events.db"))
+        with _lev:
+            _lev.execute(
+                "CREATE TABLE events (event_id TEXT PRIMARY KEY)")
+            _lev.execute("INSERT INTO events VALUES ('e1')")
+        _lev.close()
+        with tarfile.open(legacy_only, "w:gz") as tf:
+            tf.add(_extract, arcname=".")
+        with open(legacy_only, "rb") as fh:
+            _digest = hashlib.sha256(fh.read()).hexdigest()
+        with open(legacy_only + ".sha256", "w") as fh:
+            fh.write(_digest)
+        proc = subprocess.run(
+            [sys.executable, os.path.join(AGT, "backup_verify.py"),
+             "--verify", legacy_only], capture_output=True, text=True)
+        check("backup_verify: legacy-only event store fails (N3)",
+              proc.returncode != 0
+              and "legacy_event_store_absent" in proc.stdout)
 
         # The full restore drill against a scratch home.
         expected_path = os.path.join(tmp, "expected.json")
@@ -321,14 +376,33 @@ with tempfile.TemporaryDirectory() as tmp:
         check("drill: killswitch shadow survived the restore",
               os.path.isfile(os.path.join(
                   restore_home, "killswitch", "state.json.bak")))
-        check("drill: coverage state survived the restore (event "
-              "store, verdict ledger, recorder)",
+        check("drill: coverage state survived the restore "
+              "(canonical event store at its live path, verdict "
+              "ledger, recorder)",
               os.path.isfile(os.path.join(
-                  restore_home, "intelligence_events.db"))
+                  restore_home, "intelligence", "events.db"))
               and os.path.isfile(os.path.join(
                   restore_home, "verdict_ledger", "events.jsonl"))
               and os.path.isfile(os.path.join(
                   restore_home, "recorder", "events-20261122.jsonl")))
+        check("drill: restored intelligence/ siblings survived "
+              "(fusion journal, runtime state, status)",
+              os.path.isfile(os.path.join(
+                  restore_home, "intelligence", "fusion_shadow.db"))
+              and os.path.isfile(os.path.join(
+                  restore_home, "intelligence", "runtime_state.json"))
+              and os.path.isfile(os.path.join(
+                  restore_home, "intelligence", "status.json")))
+        _applied = sqlite3.connect(os.path.join(
+            restore_home, "intelligence", "events.db"))
+        try:
+            _n = _applied.execute(
+                "SELECT COUNT(*) FROM applied_events").fetchone()[0]
+        finally:
+            _applied.close()
+        check("drill: durable applied set survived the restore "
+              "(N10: prune/rebuild trust it)",
+              _n == 1)
         # Dashboard on the RESTORED home applies the void list:
         # raw Live10 $14,336.93, void-excluded $9,095.86.
         bal = DASH.read_balances(restore_home)

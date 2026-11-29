@@ -55,6 +55,7 @@ from .acquisition.event_backfill import (
     fetch_transactions_for_signatures,
     recover_signature_range,
 )
+from .events.event_store import DEFAULT_DB_NAME, STATE_DIR
 from .events.event_models import (
     EVENT_TYPE_POOL_CREATED,
     EVENT_TYPE_TOKEN_CREATED,
@@ -78,7 +79,11 @@ MARKET_EVENT_TYPES = frozenset([
     EVENT_TYPE_TOKEN_GRADUATED, EVENT_TYPE_TOKEN_MIGRATED,
     EVENT_TYPE_POOL_CREATED, EVENT_TYPE_TOKEN_MINT])
 
-STATE_DIR = "intelligence"
+# Canonical live-store directory (N3): owned by
+# daemon/intelligence/events/event_store.py (STATE_DIR /
+# DEFAULT_DB_NAME); imported here so the runtime, the store
+# default, the backup and the verifier can never drift apart
+# again. STATE_FILE / STATUS_FILE live in the same directory.
 STATE_FILE = "runtime_state.json"
 STATUS_FILE = "status.json"
 DEFAULT_MAX_PAGES = 8
@@ -568,7 +573,8 @@ def build_runtime(home, streams_env=None, rpc_call=None, clock=time.time):
     text = streams_env if streams_env is not None else os.environ.get(
         "INTELLIGENCE_STREAMS", "")
     streams, errors = parse_streams(text)
-    store = EventStore(path=os.path.join(home, STATE_DIR, "events.db"))
+    store = EventStore(path=os.path.join(home, STATE_DIR,
+                                         DEFAULT_DB_NAME))
     store.open()
     journal = DecisionJournal(os.path.join(home, STATE_DIR,
                                            "fusion_shadow.db"))

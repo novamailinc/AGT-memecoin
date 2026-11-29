@@ -23,6 +23,21 @@ consistent copy even while daemons write) plus plain file copies:
   moves it to its live path (see "Restore drill run" below); a
   naive restore that just moves the extracted copy into place
   would leave the deployment starting on a FRESH EMPTY database.
+- `intelligence/` — the intelligence runtime's LIVE state, at its
+  live layout (N3/(r) canonicalization, 2026-11-28):
+  `intelligence/events.db` (the event store — events, stream
+  checkpoints, retry queue, durable applied set), `intelligence/
+  fusion_shadow.db` (shadow fusion journal), `intelligence/
+  runtime_state.json` and `intelligence/status.json`. Both
+  databases are snapshotted via the SQLite backup API, so the
+  archive is consistent even while the runtime writes. Unlike
+  `local.db`, this directory needs NO layout normalization on
+  restore — it extracts straight to its live path. The old
+  home-root `intelligence_events.db` is LEGACY: it was never
+  written by the live runtime, it is no longer staged, and an
+  archive carrying only it FAILS verification (see
+  `backup_verify.py`: `event_store_integrity` /
+  `legacy_event_store_absent`).
 - `data/` — broker paper state (virtual balances, fills).
 - `launch_scanner/` — the private moat (wallet registry + grades,
   deployer history/fingerprints, proposals). **This is the 426 MB
@@ -69,6 +84,23 @@ its Drive credential live on the VM, and there is no Drive
 credential in the AGT vault and no AGT snapshot API wired. On AGT
 the hourly loop runs the local backup + verify only.
 
+This was re-checked for the N3/(r) fix (2026-11-28) and the answer
+is unchanged: the Drive mechanism that exists in the repo
+(`scripts/forex-backup-upload`, driven by `hatch_gws_cli drive
++upload` plus a `$FOREX_AGENT_HOME/backup-drive-folder-id` file)
+is VM-only — it depends on a VM-side CLI and folder credential
+that do not exist on the phone, and the AGT scheduler
+(`deploy/agt/scheduler.py`, `forex-backup-hourly`) explicitly
+skips the upload step on AGT. Wiring it on AGT would need a Drive
+credential in the AGT vault (or an AGT snapshot API) plus a
+phone-side uploader — none of that exists, and inventing it here
+would be pretending automation exists. So the documented manual
+export below stays the interim control, and it now explicitly
+covers the intelligence directory: the archives it copies already
+contain `intelligence/` (events.db, fusion_shadow.db,
+runtime_state.json, status.json), and step 3 verifies the
+canonical store after the copy.
+
 What exists now (finalize pass) is the documented manual export:
 
 1. On the phone, run `python3 deploy/agt/backup_verify.py
@@ -82,7 +114,11 @@ What exists now (finalize pass) is the documented manual export:
    `sha256sum -c <archive>.sha256` (or re-run
    `backup_verify.py --verify <archive>` — it checks the
    checksum, the credential exclusion, the ledgers, the
-   killswitch shadow, and DB integrity).
+   killswitch shadow, DB integrity, and the canonical
+   `intelligence/events.db` plus the rest of the `intelligence/`
+   directory). An archive that fails the `event_store_integrity`
+   step does NOT contain the live intelligence store — do not
+   treat it as a restorable backup of the runtime's state.
 4. Keep at least the two newest verified archives off the phone
    at all times; rotate the older ones out.
 
@@ -113,7 +149,14 @@ scratch copy first; never restore over the live home in place.
    stores both at its root; the live home expects them at those
    paths. Skip this step and the deployment starts on a fresh
    empty database. (`restore_drill.py` does this mechanically
-   and records each move.)
+   and records each move.) `intelligence/` needs NO move: the
+   archive stores it at its live layout, so
+   `intelligence/events.db` (plus `fusion_shadow.db`,
+   `runtime_state.json`, `status.json`) is already where the
+   runtime reads it. If the scratch copy has ONLY a home-root
+   `intelligence_events.db` and no `intelligence/` directory,
+   STOP — that archive predates the N3 canonicalization and
+   cannot restore the runtime's state; pick a newer archive.
 5. Verify the ledgers parse: every `*_ledger.json` and
    `killswitch/state.json` in the scratch copy must load as JSON
    (the restore drill script does this mechanically).
@@ -177,6 +220,23 @@ Two drill findings, both handled:
   from the restored copy need the traders running — an on-phone
   drill step: start the deployment from the restored copy and
   watch for closes before deleting the aside copy.
+
+N3 canonicalization (2026-11-28): the drill gained step 8
+(`intelligence_store`) and the drill test
+(`tests/test_agt_restore_drill.py`, now 25 checks, 0 failed)
+covers the canonical layout end to end — the fixture home now
+builds a real `intelligence/events.db` (one applied event) plus
+`fusion_shadow.db`, `runtime_state.json` and `status.json`, the
+archive carries `intelligence/` at its live layout with no
+legacy home-root file, the drill verifies the restored store
+passes `quick_check` at its live path, and the durable applied
+set is confirmed to survive the restore. A legacy-only archive
+(a pre-canonicalization archive carrying only
+`intelligence_events.db`) now FAILS verification
+(`legacy_event_store_absent`) instead of silently verifying a
+backup that cannot restore the runtime's state. Re-run the
+drill after any change to the backup or restore path — never
+assume the procedure still works.
 
 The drill is recorded in `<restore home>/restore-drill-<date>.md`
 (+ `.json`) with the archive used, the balance comparison, and

@@ -51,6 +51,15 @@ def test_helius_wss_handshake_observed_once_without_invented_cost(tmp_path,monke
 @pytest.mark.parametrize('priority',[PRIORITY_CARD,PRIORITY_CRITICAL])
 def test_actual_router_and_ws_refuse_exhausted_before_transport(tmp_path,monkeypatch,priority):
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
+    # Hermetic about other providers: test_intelligence_benchmarks.py
+    # sets ALCHEMY_API_KEY and CHAINSTACK_ENDPOINT at import time,
+    # which would make Alchemy/Chainstack configured (and therefore
+    # attempted, Alchemy-first) in a shared session. This test is
+    # about the Helius budget refusal, so no other provider may be
+    # configured here — otherwise the router legitimately fails over
+    # to them and the transport IS called.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     calls=[]
     def transport(*a,**kw):calls.append(a);raise AssertionError('exhausted provider transport')
     r=ProviderRouter(home=str(tmp_path),helius_enabled=True,mode=ROUTING_MODE_REVISED,transport=transport)
@@ -58,6 +67,10 @@ def test_actual_router_and_ws_refuse_exhausted_before_transport(tmp_path,monkeyp
     result=r.call('getBalance',['fixture'],priority=priority,max_attempts=1)
     assert not calls
     assert result['kind']=='rate_limited'
-    assert result['attempts'][0]['note']=='budget_exhausted'
+    # Alchemy is primary (and unconfigured here, so skipped); the
+    # budget refusal happens on the Helius attempt, not attempts[0].
+    helius_attempts=[a for a in result['attempts'] if a['provider']=='helius']
+    assert len(helius_attempts)==1
+    assert helius_attempts[0]['note']=='budget_exhausted'
     monkeypatch.setattr(routine._local,'router',r,raising=False)
     with pytest.raises(routine.WebsocketAdmissionError):routine.websocket_admit(routine.websocket_url(),critical=True)

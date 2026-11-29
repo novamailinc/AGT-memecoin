@@ -44,7 +44,7 @@ ATX_SIG = ("2avAXaepDw4uPC4Ue3khKWx9fpQzXPvm3pNYtZi1VwJfvNsD8GY25"
 ATX_MINT = "BiLAn35QaVqQC8f8BGrE92r2n5dcDEJmqJcx1v9Apump"
 
 
-def temp_path(name="intelligence_events.db"):
+def temp_path(name="events.db"):
     return os.path.join(tempfile.mkdtemp(prefix="intelligence-store-"),
                         name)
 
@@ -156,7 +156,47 @@ def test_prune_rules():
                               block_time=None)
         for ev in (old, recent, conflicting_old, timeless):
             store.upsert_event(ev)
-        pruned = store.prune()
+        # N10: the old event is applied AND carries a disagreement,
+        # so a correct prune must remove its applied_events and
+        # disagreements rows in the same transaction — not orphan
+        # them. The recent event's applied row must survive.
+        # (add_disagreement flips the model to "conflicting",
+        # which prune must never delete, so the status is put
+        # back to verified after recording: the store-level
+        # invariant under test is only that prune removes that
+        # event's disagreement rows.)
+        old.add_disagreement("slot", {"alchemy": 100,
+                                      "existing": 101})
+        old.verification_status = "verified"
+        store.upsert_event(old)
+        store.mark_applied(old.event_id)
+        store.mark_applied(recent.event_id)
+        check("store: applied rows recorded before prune",
+              store.count_applied() == 2)
+        check("store: disagreement recorded before prune",
+              len(store.list_disagreements(
+                  event_id=old.event_id)) == 1)
+        import logging
+        seen_logs = []
+
+        class _Cap(logging.Handler):
+            def emit(self, record):
+                seen_logs.append(record.getMessage())
+
+        _logger = logging.getLogger(
+            "forex_agent.daemon.intelligence.events.event_store")
+        _cap = _Cap()
+        # The store logs prune at INFO; the logger inherits the
+        # root WARNING level by default, so lower it for the
+        # capture and restore it afterwards.
+        _old_level = _logger.level
+        _logger.setLevel(logging.INFO)
+        _logger.addHandler(_cap)
+        try:
+            pruned = store.prune()
+        finally:
+            _logger.removeHandler(_cap)
+            _logger.setLevel(_old_level)
         check("store: prune removes only the old verified event",
               pruned == 1 and store.count_events() == 3)
         check("store: prune never removes conflicting events",
@@ -168,6 +208,17 @@ def test_prune_rules():
         entries = store.prune_log_entries()
         check("store: prune run is logged",
               len(entries) == 1 and entries[0]["pruned_count"] == 1)
+        check("store: prune removes the pruned event's applied row "
+              "(N10, same transaction)",
+              not store.is_applied(old.event_id)
+              and store.count_applied() == 1)
+        check("store: prune keeps the surviving event's applied row",
+              store.is_applied(recent.event_id))
+        check("store: prune removes the pruned event's disagreement "
+              "rows",
+              store.list_disagreements(event_id=old.event_id) == [])
+        check("store: prune logs the pruned event IDs (N10)",
+              any(old.event_id in msg for msg in seen_logs))
     finally:
         store.close()
 
@@ -250,7 +301,7 @@ def test_default_path_under_runtime_home():
     check("store: default DB lives under the runtime home, "
           "not local.db",
           default_db_path() == os.path.join(
-              home, "intelligence_events.db"))
+              home, "intelligence", "events.db"))
 
 
 def main():

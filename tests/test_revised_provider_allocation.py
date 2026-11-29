@@ -9,9 +9,15 @@ from daemon.launch_scanner import helius_ratelimit
 
 
 def test_actual_revised_route_separates_normal_scan_routine_and_verification(tmp_path):
+    # Revised is Alchemy-first since the 2026-11-28 §9 cutover (N4):
+    # routine reads go Alchemy-first with Helius as a fallback only;
+    # normal scanning is Alchemy-first; verification is Chainstack
+    # without Helius. The pre-cutover Helius-first order is retired.
     r=ProviderRouter(home=str(tmp_path),helius_enabled=True,mode=ROUTING_MODE_REVISED)
-    assert r.route('getTransaction',['sig'],priority='background')['primary']=='helius'
-    assert r.route('getAccountInfo',['mint'])['primary']=='helius'
+    assert r.route('getTransaction',['sig'],priority='background')['primary']=='alchemy'
+    assert r.route('getTransaction',['sig'],priority='background')['candidates']==['alchemy','helius','public']
+    assert r.route('getAccountInfo',['mint'])['primary']=='alchemy'
+    assert r.route('getAccountInfo',['mint'])['candidates']==['alchemy','chainstack','helius','public']
     assert r.route('getTransaction',['sig'],hints={'purpose':'normal_scanning'})['primary']=='alchemy'
     assert r.route('getTransaction',['sig'],hints={'workload':'independent_verification','recent':True})['primary']=='chainstack'
     assert 'helius' not in r.route('getTransaction',['sig'],hints={'workload':'independent_verification','recent':True})['candidates']
@@ -59,6 +65,9 @@ def test_socket_roles_and_shared_helius_cooldown(tmp_path,monkeypatch):
 def test_actual_routine_caller_helius_transport_and_provenance(tmp_path,monkeypatch):
     from daemon.launch_scanner import smartmoney
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-source-%d'%i)
+    # Alchemy unconfigured by construction: the Helius serve below
+    # is the fallback serve (see the degraded assertion).
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
     calls=[]
     class Response:
         status=200
@@ -76,7 +85,11 @@ def test_actual_routine_caller_helius_transport_and_provenance(tmp_path,monkeypa
     evidence=routine.evidence_since()[-1]
     assert evidence['provider']=='helius' and evidence['account']=='helius_main'
     assert evidence['credential_source'] in ('key1','key2','key3')
-    assert not evidence['degraded']
+    # Alchemy is primary and unconfigured here, so the Helius serve
+    # is a FALLBACK serve: degraded (fallback) but decision-usable
+    # (kind ok, no unverified support, not critical).
+    assert evidence['degraded'] and evidence['decision_usable']
+    assert evidence['fallback_difference'] is not None
 
 
 def test_denied_numbered_source_never_tries_other_keys(tmp_path,monkeypatch):
@@ -134,6 +147,10 @@ def test_server_minimum_hold_survives_late_success_and_new_instance(tmp_path,mon
 def test_denial_attempt_source_attribution_and_no_key_switch(tmp_path,monkeypatch,status):
     import urllib.error
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-source-%d'%i)
+    # Alchemy unconfigured by construction: it is skipped pre-I/O
+    # (0 sends) and the single send goes to Helius.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     calls=[]
     def transport(req,timeout=None):
         calls.append(req.full_url)
@@ -142,8 +159,14 @@ def test_denial_attempt_source_attribution_and_no_key_switch(tmp_path,monkeypatc
     with patch.object(helius_ratelimit,'pacer') as p:
         p.return_value.acquire.return_value=True
         out=r.call('getSlot',[],max_attempts=1)
+    # Alchemy is primary but unconfigured here (no Alchemy key), so
+    # it is skipped pre-I/O (0 sends) and exactly one send goes to
+    # Helius; the Helius attempt — not attempts[0], which is the
+    # Alchemy skip — names the serving key.
     assert len(calls)==1
-    attempt=out['attempts'][0]
+    helius_attempts=[a for a in out['attempts'] if a['provider']=='helius']
+    assert len(helius_attempts)==1
+    attempt=helius_attempts[0]
     assert attempt['credential_source'] in ('key1','key2','key3') and attempt['account']=='helius_main'
     if status==429:
         from daemon.intelligence.acquisition import helius_account
@@ -152,6 +175,12 @@ def test_denial_attempt_source_attribution_and_no_key_switch(tmp_path,monkeypatc
 
 def test_monthly_limit_disables_same_account_http_and_wss(tmp_path,monkeypatch):
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-source-%d'%i)
+    # Hermetic: other test modules set ALCHEMY_API_KEY /
+    # CHAINSTACK_ENDPOINT at import time (collection-time leak); with
+    # Alchemy-first ordering Alchemy would serve this call and
+    # Helius would never see the monthly-quota 429.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     class Response:
         status=200
         def read(self):return b'{"error":{"code":429,"message":"monthly quota exceeded"}}'

@@ -214,7 +214,7 @@ def journal_lines(home):
 
 def temp_store():
     tmpdir = tempfile.mkdtemp(prefix="fm_events_")
-    return EventStore(os.path.join(tmpdir, "intelligence_events.db"))
+    return EventStore(os.path.join(tmpdir, "intelligence", "events.db"))
 
 
 def fresh_processor():
@@ -834,7 +834,8 @@ def test_event_pipeline_failures():
 
     # Corrupt event store -> CorruptStoreError, file preserved.
     tmpdir = tempfile.mkdtemp(prefix="fm_corrupt_")
-    path = os.path.join(tmpdir, "intelligence_events.db")
+    path = os.path.join(tmpdir, "intelligence", "events.db")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     garbage = b"this is not a sqlite database at all" * 4
     with open(path, "wb") as fh:
         fh.write(garbage)

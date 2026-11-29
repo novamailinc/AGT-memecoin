@@ -1,13 +1,19 @@
 """Central routine acquisition routing used by actual scanner callers.
 
-No service starts here. Revised owner allocation: Alchemy normal scanning,
-Helius routine RPC/WSS and selective intelligence, Chainstack complementary
-recent reads and independent verification, all within shared plan limits.
+No service starts here. Live allocation (Master Directive §9,
+2026-11-28 cutover): Alchemy is primary routine acquisition,
+Chainstack complementary recent reads and independent verification,
+Helius selective enriched intelligence only — all within shared
+plan limits. The live routing mode is the single source of truth
+in provider_router.resolve_routing_mode() (env AGT_ROUTING_MODE,
+then <home>/routing_mode.json, then the live default end_state);
+this module passes no mode and no helius_enabled, so it always
+resolves to the live mode.
 """
 import logging
 import threading
 import copy
-from .provider_router import ProviderRouter, ROUTING_MODE_REVISED
+from .provider_router import ProviderRouter
 from .request_scheduler import PRIORITY_CARD, PRIORITY_CRITICAL, PRIORITY_BACKGROUND
 
 logger = logging.getLogger(__name__)
@@ -17,7 +23,7 @@ _local = threading.local()
 def router():
     result = getattr(_local, 'router', None)
     if result is None:
-        result = ProviderRouter(helius_enabled=True, mode=ROUTING_MODE_REVISED)
+        result = ProviderRouter()
         _local.router = result
     return result
 

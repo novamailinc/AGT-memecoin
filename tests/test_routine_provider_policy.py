@@ -4,11 +4,16 @@ from daemon.intelligence.acquisition import routine
 
 
 class TestRoutineProviderPolicy:
-    def test_default_facade_explicit_revised_allocation(self):
+    def test_default_facade_uses_single_routing_source(self):
+        # N4: the routine facade must NOT hard-code a mode (the old
+        # assertion pinned ProviderRouter(helius_enabled=True,
+        # mode='revised_20261123')). It constructs with no arguments
+        # so the live mode comes from the single source of truth in
+        # resolve_routing_mode().
         if hasattr(routine._local,'router'):del routine._local.router
         with patch.object(routine,'ProviderRouter') as ctor:
             routine.router()
-            ctor.assert_called_once_with(helius_enabled=True,mode='revised_20261123')
+            ctor.assert_called_once_with()
         del routine._local.router
 
     def test_actual_routine_callers_use_common_router(self):

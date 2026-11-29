@@ -32,6 +32,12 @@ def test_daily_and_feature_projected_limits(tmp_path,monkeypatch,scope):
 
 def test_actual_router_reserves_before_transport_and_unknown_failure_not_refunded(tmp_path,monkeypatch):
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
+    # Hermetic: other test modules set ALCHEMY_API_KEY /
+    # CHAINSTACK_ENDPOINT at import time (collection-time leak);
+    # Alchemy-first ordering would otherwise attempt Alchemy first
+    # and the reservation under test would not be the Helius one.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     monkeypatch.setattr(usage.caps,'get_account',lambda account:{'enabled':True,'monthly_quota':{'amount':10,'unit':'credits'}} if account=='helius_main' else None)
     seen=[]
     def transport(req,timeout=None):
@@ -138,11 +144,21 @@ def test_selective_rest_projected_exhaustion_no_transport(tmp_path,monkeypatch):
 
 def test_actual_router_unknown_metered_cost_never_calls_transport(tmp_path,monkeypatch):
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
+    # Hermetic: other test modules set ALCHEMY_API_KEY /
+    # CHAINSTACK_ENDPOINT at import time (collection-time leak);
+    # Alchemy-first ordering would otherwise attempt Alchemy first.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     calls=[];r=ProviderRouter(home=str(tmp_path),helius_enabled=True,mode=ROUTING_MODE_REVISED,transport=lambda *a,**kw:calls.append(a))
     monkeypatch.setattr(r._adapter('helius'),'cost',lambda method:None)
     result=r.call('getSlot',[],max_attempts=1)
     assert not calls and result['kind']=='rate_limited'
-    assert result['attempts'][0]['note']=='unknown_projected_cost'
+    # Alchemy is primary (and unconfigured here, so skipped); the
+    # reservation refusal happens on the Helius attempt, not
+    # attempts[0].
+    helius_attempts=[a for a in result['attempts'] if a['provider']=='helius']
+    assert len(helius_attempts)==1
+    assert helius_attempts[0]['note']=='unknown_projected_cost'
 
 
 @pytest.mark.parametrize('field,value',[
@@ -158,12 +174,22 @@ def test_malformed_retained_identity_cannot_hide_holds(tmp_path,monkeypatch,fiel
 
 def test_actual_router_malformed_retained_window_refuses_before_transport(tmp_path,monkeypatch):
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
+    # Hermetic: see test_actual_router_unknown_metered_cost above —
+    # the collection-time ALCHEMY_API_KEY / CHAINSTACK_ENDPOINT leak
+    # would otherwise make Alchemy attempt first.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     u=UsageTracker(home=str(tmp_path));assert reserve(u,'helius_main','helius','routine_account',1)[0]
     with sqlite3.connect(tmp_path/'acquisition_budget_reservations.sqlite3') as db:db.execute("UPDATE reservations SET month='bad',day='bad'")
     calls=[];r=ProviderRouter(home=str(tmp_path),helius_enabled=True,mode=ROUTING_MODE_REVISED,transport=lambda *a,**kw:calls.append(a))
     result=r.call('getSlot',[],max_attempts=1)
     assert not calls and result['kind']=='rate_limited'
-    assert result['attempts'][0]['note']=='budget_reservation_unavailable'
+    # Alchemy is primary (and unconfigured here, so skipped); the
+    # reservation refusal happens on the Helius attempt, not
+    # attempts[0].
+    helius_attempts=[a for a in result['attempts'] if a['provider']=='helius']
+    assert len(helius_attempts)==1
+    assert helius_attempts[0]['note']=='budget_reservation_unavailable'
 
 
 def test_unknown_outcome_no_key_hop_and_ledger_matches_attempts(tmp_path,monkeypatch):
@@ -172,6 +198,12 @@ def test_unknown_outcome_no_key_hop_and_ledger_matches_attempts(tmp_path,monkeyp
     # reservation taken before the attempt is retained (never refunded),
     # and retained reservations stay 1:1 with actual transport attempts.
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
+    # Hermetic: the collection-time ALCHEMY_API_KEY /
+    # CHAINSTACK_ENDPOINT leak would otherwise make Alchemy attempt
+    # first (and its 10-CU reservation would coincide with the
+    # Helius one this test counts).
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     monkeypatch.setattr(usage.caps,'get_account',lambda account:{'enabled':True,'monthly_quota':{'amount':100,'unit':'credits'}})
     calls=[]
     def transport(req,timeout=None):
@@ -191,6 +223,11 @@ def test_unknown_outcome_no_key_hop_and_ledger_matches_attempts(tmp_path,monkeyp
 
 def test_exhausted_credit_budget_makes_no_transport_attempt(tmp_path,monkeypatch):
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
+    # Hermetic: the collection-time ALCHEMY_API_KEY /
+    # CHAINSTACK_ENDPOINT leak would otherwise make Alchemy attempt
+    # first and call the transport this test forbids.
+    monkeypatch.delenv('ALCHEMY_API_KEY',raising=False)
+    monkeypatch.delenv('CHAINSTACK_ENDPOINT',raising=False)
     monkeypatch.setattr(usage.caps,'get_account',lambda account:{'enabled':True,'monthly_quota':{'amount':0,'unit':'credits'}} if account=='helius_main' else None)
     calls=[]
     def transport(req,timeout=None):
@@ -203,9 +240,13 @@ def test_exhausted_credit_budget_makes_no_transport_attempt(tmp_path,monkeypatch
 
 
 def test_unknown_outcome_blocks_cross_provider_failover(tmp_path,monkeypatch):
-    # Unknown post-I/O outcome on Helius: the router must NOT move to
-    # the next PROVIDER either, even with max_attempts>1. An uncertain
-    # request is never retried anywhere.
+    # Unknown post-I/O outcome on the PRIMARY (Alchemy-first since
+    # the §9 cutover): the router must NOT move to the next PROVIDER
+    # either, even with max_attempts>1. An uncertain request is never
+    # retried anywhere. (The Helius-side half of this property — no
+    # hop to another key — is pinned by
+    # test_unknown_outcome_no_key_hop_and_ledger_matches_attempts,
+    # where Alchemy is unconfigured and Helius serves first.)
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
     monkeypatch.setenv('ALCHEMY_API_KEY','fixture-alchemy')
     monkeypatch.setattr(usage.caps,'get_account',lambda account:{'enabled':True,'monthly_quota':{'amount':100,'unit':'credits'}})
@@ -218,9 +259,11 @@ def test_unknown_outcome_blocks_cross_provider_failover(tmp_path,monkeypatch):
         p.return_value.acquire.return_value=True
         out=r.call('getBalance',['fixture'],max_attempts=3)
     assert out['kind']=='timeout'
-    assert len(calls)==1  # no second key, no second provider
+    assert len(calls)==1  # no second provider
     attempted=[a for a in out['attempts'] if a['kind']!='skipped']
-    assert len(attempted)==1 and attempted[0]['provider']=='helius'
+    assert len(attempted)==1 and attempted[0]['provider']=='alchemy'
+    assert 'helius' not in [a['provider'] for a in attempted]
+    assert 'no failover' in (attempted[0].get('note') or '')
 
 
 def test_answered_rpc_error_still_fails_over(tmp_path,monkeypatch):
@@ -300,25 +343,34 @@ def test_reserves_typed_429_still_hops(monkeypatch):
     assert (out,kind,attempts)==(None,'rate_limited',2) and len(calls)==2
 
 
-def test_legacy_helius_adapter_unknown_marked(tmp_path,monkeypatch):
-    # Legacy (non-revised) path: reserves 'fail' and exceptions both
-    # surface as outcome_unknown with attempt accounting, so the v3
-    # router no-failover break covers every reachable mode.
+def test_revised_helius_adapter_unknown_marked(tmp_path,monkeypatch):
+    # Revised adapter (the ONLY adapter path since Phase 3 N4/(b)):
+    # transport failures are UNKNOWN post-I/O outcomes (fail closed:
+    # never retried anywhere, reservation retained), and a missing
+    # key source is a pre-I/O refusal with zero attempts. The old
+    # legacy test pinned the same contract against the retired
+    # reserves-rotation path; the contract is unchanged, the path
+    # is the revised per-key dispatch.
     from daemon.intelligence.acquisition.providers.helius import HeliusAdapter
-    from daemon.launch_scanner import reserves
+    from daemon.launch_scanner import helius_ratelimit
+    for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
     a=HeliusAdapter(home=str(tmp_path))
-    monkeypatch.setattr(reserves,'helius_rpc_typed',
-                        lambda m,p,timeout=12,**kw:(None,'fail',1))
-    out=a.call('getBalance',['x'])
-    assert out['kind']=='error' and out['outcome_unknown'] is True and out['transport_attempts']==1
-    def boom(m,p,timeout=12,**kw):raise RuntimeError('post-invoke')
-    monkeypatch.setattr(reserves,'helius_rpc_typed',boom)
-    out=a.call('getBalance',['x'])
-    assert out['kind']=='error' and out['outcome_unknown'] is True and out['transport_attempts']==1
-    monkeypatch.setattr(reserves,'helius_rpc_typed',
-                        lambda m,p,timeout=12,**kw:(None,'error',0))
-    out=a.call('getBalance',['x'])
-    assert out['kind']=='error' and out.get('outcome_unknown') is not True and out['transport_attempts']==0
+    with patch.object(helius_ratelimit,'pacer') as p:
+        p.return_value.acquire.return_value=True
+        def boom(req,timeout=None):raise TimeoutError('post-invoke')
+        a._transport=boom
+        out=a.call('getBalance',['x'])
+        assert out['kind']=='timeout' and out['outcome_unknown'] is True and out['transport_attempts']==1
+        assert out['credential_source'] in ('key1','key2','key3')
+        def boom2(req,timeout=None):raise RuntimeError('post-invoke')
+        a._transport=boom2
+        out=a.call('getBalance',['x'])
+        assert out['kind']=='error' and out['outcome_unknown'] is True and out['transport_attempts']==1
+    for i in (1,2,3):monkeypatch.delenv('HELIUS_API_KEY_%d'%i)
+    monkeypatch.delenv('HELIUS_API_KEY',raising=False)
+    a2=HeliusAdapter(home=str(tmp_path))
+    out=a2.call('getBalance',['x'])
+    assert out['kind']=='unconfigured' and out.get('outcome_unknown') is not True and out['transport_attempts']==0
 
 
 def test_revised_shared_hold_attempts_zero(tmp_path,monkeypatch):
@@ -356,40 +408,34 @@ def test_reserves_typed_429_hop_respects_max_attempts(monkeypatch):
     assert (out,kind,attempts)==(None,'rate_limited',2) and len(calls)==3
 
 
-def test_legacy_adapter_one_send_per_reserved_call(tmp_path,monkeypatch):
-    # v6 contract: ONE actual send per reserved adapter call. The
-    # router reserves budget once per adapter call; owning billing
-    # docs scope "failed responses free" to getTransactionsForAddress
+def test_revised_adapter_one_send_per_reserved_call(tmp_path,monkeypatch):
+    # v6 contract, revised path (the ONLY adapter path since Phase 3
+    # N4/(b)): ONE actual send per reserved adapter call. The router
+    # reserves budget once per adapter call; owning billing docs
+    # scope "failed responses free" to getTransactionsForAddress
     # only, so extra answered-429 sends inside one call could be
-    # billed against a single reservation. The adapter therefore caps
-    # helius_rpc_typed at one send; an answered 429 surfaces as
-    # rate_limited (answered, failover-eligible) and the pacer's
-    # second acquire is never reached.
+    # billed against a single reservation. The revised dispatch
+    # makes exactly one send by construction (an answered outcome
+    # returns immediately, never hops keys); an answered 429
+    # surfaces as rate_limited (answered, failover-eligible) and
+    # the pacer is acquired exactly once.
+    import urllib.error
     from daemon.intelligence.acquisition.providers.helius import HeliusAdapter
-    from daemon.launch_scanner import reserves as R
-    pairs=[('https://mainnet.helius-rpc.com/?api-key=k1','b1'),
-           ('https://mainnet.helius-rpc.com/?api-key=k2','b2'),
-           ('https://mainnet.helius-rpc.com/?api-key=k3','b3')]
-    monkeypatch.setattr(R,'rpc_url_pairs',lambda:pairs)
-    class P:
-        def __init__(self):self.n=0
-        def acquire(self,b):
-            self.n+=1
-            if self.n==2:raise RuntimeError('pacer blew up mid-loop')
-            return True
-        def report(self,b,ok):pass
-    pacer=P()
-    monkeypatch.setattr(R,'_pacer',lambda:pacer)
+    from daemon.launch_scanner import helius_ratelimit
+    for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
     calls=[]
-    def attempt(url,body,method,host,timeout):
-        calls.append(url)
-        return None,'429',0.001
-    monkeypatch.setattr(R,'_rpc_attempt',attempt)
-    a=HeliusAdapter(home=str(tmp_path))
-    out=a.call('getBalance',['x'],max_transport_attempts=3)
+    def transport(req,timeout=None):
+        calls.append(req.full_url)
+        raise urllib.error.HTTPError(req.full_url,429,'rate',{},None)
+    a=HeliusAdapter(home=str(tmp_path),transport=transport)
+    with patch.object(helius_ratelimit,'pacer') as p:
+        p.return_value.acquire.return_value=True
+        out=a.call('getBalance',['x'],max_transport_attempts=3)
+        assert p.return_value.acquire.call_count==1
     assert out['kind']=='rate_limited'  # answered 429, not error/unknown
     assert out.get('outcome_unknown') is not True
-    assert out['transport_attempts']==1 and len(calls)==1 and pacer.n==1
+    assert out['transport_attempts']==1 and len(calls)==1
+    assert out['credential_source'] in ('key1','key2','key3')
 
 
 def test_reserves_typed_two_sends_then_exception_records_both(monkeypatch):
@@ -421,33 +467,42 @@ def test_reserves_typed_two_sends_then_exception_records_both(monkeypatch):
     assert attempts_box==[pairs[0][0],pairs[1][0]]  # exactly 2 sends recorded
 
 
-def test_legacy_429_returned_to_router_for_separately_reserved_failover(tmp_path,monkeypatch):
-    # v6 contract end to end (legacy path): the reserved adapter call
-    # makes ONE actual send; an answered 429 returns to the router as
+def test_revised_429_returned_to_router_for_separately_reserved_failover(tmp_path,monkeypatch):
+    # v6 contract end to end (revised path — the ONLY adapter path
+    # since Phase 3 N4/(b)): the reserved adapter call makes ONE
+    # actual send; an answered 429 returns to the router as
     # rate_limited; the router fails over to the next candidate under a
     # SEPARATE reservation, inside the aggregate max_attempts bound.
+    # The Helius 429 is produced by the fake transport itself now
+    # (host-dispatched), not by stubbing the retired reserves path.
+    import urllib.error
     from daemon.intelligence.acquisition.provider_router import ROUTING_MODE_SHADOW
+    from daemon.launch_scanner import helius_ratelimit
     for i in (1,2,3):monkeypatch.setenv('HELIUS_API_KEY_%d'%i,'fixture-%d'%i)
     monkeypatch.setenv('ALCHEMY_API_KEY','fixture-alchemy')
     monkeypatch.setattr(usage.caps,'get_account',lambda account:{'enabled':True,'monthly_quota':{'amount':100,'unit':'credits'}})
-    from daemon.launch_scanner import reserves as R
-    monkeypatch.setattr(R,'rpc_url_pairs',lambda:[('https://mainnet.helius-rpc.com/?api-key=k1','b1')])
-    seen_caps=[]
-    def typed(method,params,timeout=12,max_attempts=None,attempts_out=None):
-        seen_caps.append(max_attempts)
-        if attempts_out is not None:attempts_out.append('sent')
-        return None,'rate_limited',1
-    monkeypatch.setattr(R,'helius_rpc_typed',typed)
-    ok_resp=type('R',(),{'read':staticmethod(lambda:b'{"jsonrpc":"2.0","id":1,"result":42}'),
-                         'status':200,'headers':{},
-                         '__enter__':lambda s:s,'__exit__':lambda s,*a:False})
+    helius_calls=[]
+    def transport(req,timeout=None):
+        if 'helius-rpc.com' in req.full_url:
+            helius_calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url,429,'rate',{},None)
+        class OkResp:
+            status=200
+            headers={}
+            def read(self):return b'{"jsonrpc":"2.0","id":1,"result":42}'
+            def __enter__(self):return self
+            def __exit__(self,*a):return False
+        return OkResp()
     r=ProviderRouter(home=str(tmp_path),helius_enabled=True,mode=ROUTING_MODE_SHADOW,
-                     transport=lambda *a,**kw:ok_resp())
-    out=r.call('getBalance',['fixture'],max_attempts=3)
+                     transport=transport)
+    with patch.object(helius_ratelimit,'pacer') as p:
+        p.return_value.acquire.return_value=True
+        out=r.call('getBalance',['fixture'],max_attempts=3)
     assert out['kind']=='ok' and out['provider']=='alchemy' and out['fallback'] is True
-    assert seen_caps==[1]  # the reserved adapter call was capped at ONE send
+    assert len(helius_calls)==1  # the reserved adapter call made ONE send
     kinds=[(a['provider'],a['kind']) for a in out['attempts'] if a['kind']!='skipped']
     assert kinds==[('helius','rate_limited'),('alchemy','ok')]
+    assert out['attempts'][0]['credential_source'] in ('key1','key2','key3')
     import sqlite3 as _s
     with _s.connect(str(tmp_path)+'/acquisition_budget_reservations.sqlite3') as db:
         rows=db.execute('SELECT count(*) FROM reservations').fetchone()[0]

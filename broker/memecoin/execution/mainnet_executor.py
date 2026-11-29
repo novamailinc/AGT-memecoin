@@ -155,7 +155,23 @@ class MainnetExecutor:
                  sol_price_fn=None,
                  fee_policy=None,
                  jito=None,
-                 admission_provider=None):
+                 admission_provider=None,
+                 usage_store=None,
+                 health_monitor=None,
+                 usage_home=None):
+        # Construction is always dry-run. Only arm_live() may enable
+        # sends after checking the exact deployment-marker arming flag.
+        # Do not coerce false/truthy configuration into a sending mode.
+        # Phase 3, N1 (usage-recording ONLY — no change to the
+        # dry-run default, deployment-marker, qualification-registry
+        # or owner-admission gates below): when the executor builds
+        # its own MainnetRPC from rpc_url, the usage store / health
+        # monitor / home are attached to it so execution calls land
+        # in the ledger; when an rpc object is injected, accounting
+        # is attached to it only if it is a MainnetRPC with an empty
+        # slot (an explicitly configured store is never overridden).
+        # All three default to None = MainnetRPC's own lazy defaults
+        # (FOREX_AGENT_HOME / ~/.forex-agent on first call).
         # Construction is always dry-run. Only arm_live() may enable
         # sends after checking the exact deployment-marker arming flag.
         # Do not coerce false/truthy configuration into a sending mode.
@@ -176,8 +192,14 @@ class MainnetExecutor:
                 "(file provider on the deployment machine)")
         if rpc is not None:
             self._rpc = rpc
+            if isinstance(self._rpc, rpc_mod.MainnetRPC):
+                self._rpc.attach_accounting(
+                    usage_store=usage_store,
+                    health_monitor=health_monitor, home=usage_home)
         elif rpc_url:
-            self._rpc = rpc_mod.MainnetRPC(rpc_url)
+            self._rpc = rpc_mod.MainnetRPC(
+                rpc_url, usage_store=usage_store,
+                health_monitor=health_monitor, home=usage_home)
         else:
             raise BrokerError(
                 CONFIG_INVALID,

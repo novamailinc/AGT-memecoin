@@ -42,10 +42,14 @@ def test_three_routed_transports_to_durable_held_candidate(account,tmp_path,monk
     found=ls.drain();assert len(found)==1 and found[0]['mint']==mint
     assert found[0]['acquisition_evidence']['provider']=='alchemy'
     assert smartmoney._rpc('getTransaction',[sig])==tx
-    assert routine.evidence_since()[-1]['provider']=='helius'
+    # §9 cutover (2026-11-28): the smartmoney read is a routine read,
+    # so it serves via Alchemy-first like the logstream enrichment —
+    # the pre-cutover run served it via Helius. The three routed
+    # transports are still exercised (alchemy, alchemy, chainstack).
+    assert routine.evidence_since()[-1]['provider']=='alchemy'
     verification=chainstack_workload.verify_transaction(r,sig,tx,recent=True)
     assert verification['status']=='match' and verification['provider']=='chainstack'
-    assert ['alchemy.com' in calls[0][0],'helius-rpc.com' in calls[1][0],'chainstack.com' in calls[2][0]]==[True]*3
+    assert ['alchemy.com' in calls[0][0],'alchemy.com' in calls[1][0],'chainstack.com' in calls[2][0]]==[True]*3
     # New stream object has no in-memory message but durable intake reappears.
     ls=logstream.LogStream(intake_home=home)
     assert ls.drain()==found

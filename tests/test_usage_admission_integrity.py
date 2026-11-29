@@ -59,7 +59,12 @@ def test_actual_router_ws_and_selective_corrupt_state_no_transport(tmp_path,monk
     r=ProviderRouter(home=str(tmp_path),helius_enabled=True,mode=ROUTING_MODE_REVISED,transport=transport)
     result=r.call('getSlot',[],max_attempts=1)
     assert result['kind']!='ok' and not calls
-    assert result['attempts'][0]['note']=='usage_state_unavailable'
+    # Alchemy-first: Alchemy is primary (and unconfigured here, so
+    # skipped); the corrupt-store refusal happens on the Helius
+    # attempt, not attempts[0].
+    helius_attempts=[a for a in result['attempts'] if a['provider']=='helius']
+    assert len(helius_attempts)==1
+    assert helius_attempts[0]['note']=='usage_state_unavailable'
     monkeypatch.setattr(routine._local,'router',r,raising=False)
     with pytest.raises(routine.WebsocketAdmissionError):routine.websocket_admit(routine.websocket_url(),critical=True)
     c=HeliusParsedEventsClient(api_key='fixture',_opener=transport);c.account_home=str(tmp_path)

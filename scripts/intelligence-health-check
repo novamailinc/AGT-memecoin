@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Intelligence daemon startup health check (Phase 3 item (m),
+2026-11-29).
+
+Run on a short cadence (every 5 min via the AGT scheduler job
+intelligence-health-check): reads the runtime status the daemon
+writes every cycle to $FOREX_AGENT_HOME/intelligence/status.json
+and exits 0 only when the daemon is usable — state "ok" with a
+fresh timestamp — via daemon.intelligence.runtime.intelligence_usable
+(fail-closed: missing, unreadable, stale, unconfigured, degraded or
+store-error status is NOT ok).
+
+Exit 1 while unhealthy (so the scheduler logs it loudly), 0 when
+healthy. Never raises; a broken status file reports unhealthy.
+This script never restarts anything: restarts stay with the
+resident supervisor (scripts/supervisor roster entry
+daemon.intelligence). An unconfigured daemon (no
+INTELLIGENCE_STREAMS) fails this check by design until streams
+are configured.
+
+Usage: scripts/intelligence-health-check [--max-age-s N]
+"""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+
+from daemon.intelligence import runtime as _rt  # noqa: E402
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    max_age_s = 300.0
+    if argv and argv[0] == "--max-age-s":
+        try:
+            max_age_s = float(argv[1])
+        except (IndexError, ValueError):
+            print("intelligence-health-check: bad --max-age-s value",
+                  file=sys.stderr)
+            return 2
+    home = os.environ.get("FOREX_AGENT_HOME",
+                          os.path.join(os.path.expanduser("~"),
+                                       ".forex-agent"))
+    try:
+        ok, reason = _rt.intelligence_usable(home, max_age_s=max_age_s)
+        status = _rt.read_status(home)
+    except Exception as exc:  # never raise out of a health check
+        print("intelligence-health-check: unhealthy "
+              "(check failed: %r)" % (exc,))
+        return 1
+    if status is None:
+        print("intelligence-health-check: unhealthy (no_status: no "
+              "intelligence/status.json under %s)" % home)
+        return 1
+    age = time.time() - status.get("ts", 0) \
+        if isinstance(status.get("ts"), (int, float)) else None
+    detail = ("state=%s age=%s rebuilt_from_store=%s "
+              "registry_tokens=%s streams=%s" % (
+                  status.get("state"),
+                  ("%.0fs" % age) if age is not None else "?",
+                  status.get("rebuilt_from_store"),
+                  status.get("registry_tokens"),
+                  ",".join(sorted(status.get("streams") or {})) or "-"))
+    if ok:
+        print("intelligence-health-check: healthy (%s)" % detail)
+        return 0
+    print("intelligence-health-check: unhealthy (%s; reason=%s)"
+          % (detail, reason))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

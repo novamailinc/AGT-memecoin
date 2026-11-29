@@ -98,7 +98,7 @@ verification that runs on the VM must pass:
 2. `bash deploy/agt/start.sh --smoke-test` — preflight +
    dashboard `/health` on a scratch home + scheduler
    `--dry-run`, exits 0.
-3. `python3 deploy/agt/scheduler.py --dry-run` — all 19 jobs
+3. `python3 deploy/agt/scheduler.py --dry-run` — all 20 jobs
    listed with their next due times, 7 disabled jobs listed.
 4. `python3 tests/test_agt_packaging.py` — 129 checks, 0 failed.
    `python3 tests/test_agt_restore_drill.py` — 20 checks, 0

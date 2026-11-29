@@ -3,7 +3,9 @@
 
 Covers deploy/agt/: manifest validity, env-only credential startup
 (missing credential fails closed), scheduler-loop enumeration
-completeness vs the 19 enabled bot cron jobs, dashboard serving real
+completeness vs the 20 enabled bot jobs (19 cron jobs verified
+2026-11-22 + the Phase 3 intelligence-health-check job, which has no
+VM cron predecessor), dashboard serving real
 state (no invented fields), no-secrets grep over deploy/, Python
 environment validation, DB init + migrations, and the start.sh smoke
 test.
@@ -251,8 +253,11 @@ check("credentials: --preflight fails closed without FOREX_AGENT_HOME",
 
 # ---------------- scheduler enumeration ----------------
 # Expected inventory verified against the live scheduler (cron.list)
-# on 2026-11-22: 19 enabled bot jobs + 7 disabled bot jobs.
+# on 2026-11-22: 19 enabled bot jobs + 7 disabled bot jobs, plus the
+# Phase 3 (2026-11-29) intelligence-health-check job, which has no VM
+# cron predecessor — 20 enabled jobs in total.
 EXPECTED_ENABLED = {
+    "intelligence-health-check": ("interval", 300),
     "bot-self-audit": ("interval", 1800),
     "bot-test-suites-daily": ("daily", "04:10"),
     "ceo-mode-verdict": ("runonce", "2026-12-20T09:00:00"),
@@ -281,8 +286,8 @@ EXCLUDED = {"heartbeat"} | {"feed-pulse-%02d" % i for i in range(24)} | {
     "agentlink-lean-watchdog-inbox", "agentlink-watch-2-2-2"}
 
 job_ids = [j["id"] for j in SCHED.JOBS]
-check("scheduler: exactly the 19 enabled bot cron jobs are enumerated",
-      len(SCHED.JOBS) == 19 and set(job_ids) == set(EXPECTED_ENABLED))
+check("scheduler: exactly the 20 enabled bot jobs are enumerated",
+      len(SCHED.JOBS) == 20 and set(job_ids) == set(EXPECTED_ENABLED))
 check("scheduler: no system or AgentLink jobs leak into the table",
       not (set(job_ids) & EXCLUDED))
 check("scheduler: every job has a source cron id + title + cadence",
@@ -310,8 +315,8 @@ check("scheduler: all 7 disabled bot jobs are listed, not scheduled",
 ready = [j for j in SCHED.JOBS if j["status"] == "ready"]
 blocked = [j for j in SCHED.JOBS if j["status"] == "blocked"]
 agent_only = [j for j in SCHED.JOBS if j["status"] == "agent-only"]
-check("scheduler: 14 ready, 2 blocked, 3 agent-only",
-      len(ready) == 14 and len(blocked) == 2 and len(agent_only) == 3)
+check("scheduler: 15 ready, 2 blocked, 3 agent-only",
+      len(ready) == 15 and len(blocked) == 2 and len(agent_only) == 3)
 check("scheduler: blocked jobs name their blocker",
       all(j.get("blocked_reason") for j in blocked)
       and {j["id"] for j in blocked} == {"github-repo-sync",
@@ -378,9 +383,9 @@ with tempfile.TemporaryDirectory() as tmp:
 # --list / --dry-run CLIs work.
 proc = subprocess.run([sys.executable, os.path.join(AGT, "scheduler.py"),
                        "--list"], capture_output=True, text=True)
-check("scheduler: --list prints valid JSON with 19 jobs",
+check("scheduler: --list prints valid JSON with 20 jobs",
       proc.returncode == 0
-      and len(json.loads(proc.stdout)["jobs"]) == 19)
+      and len(json.loads(proc.stdout)["jobs"]) == 20)
 proc = subprocess.run([sys.executable, os.path.join(AGT, "scheduler.py"),
                        "--dry-run"], capture_output=True, text=True,
                       env={**os.environ,

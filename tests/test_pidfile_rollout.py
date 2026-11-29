@@ -249,7 +249,8 @@ def test_run_forever_duplicate_exits_1():
 # (c) wiring: every roster daemon's startup claims its pidfile
 # ---------------------------------------------------------------------------
 ROSTER_MODULES = ["market_monitor", "signal_monitor", "position_monitor",
-                  "health_monitor", "telegram", "launch_scanner"]
+                  "health_monitor", "telegram", "launch_scanner",
+                  "intelligence"]
 ROSTER_SCRIPTS = [
     "degen-peak-tracker", "base-runner-feed", "eth-runner-feed",
     "locked-liq-scan", "hl-listing-watch", "mirror-exits",
@@ -290,13 +291,22 @@ def test_wiring_static():
           'acquire_pidfile(self.name, token="daemon." + self.name)' in common)
     check("run_forever duplicate returns 1",
           "return 1\n        logger.warning(\"daemon %s: started" in common)
+    # Entry-point shape per module daemon: most declare their entry
+    # in daemon/<name>/__init__.py as `return main(lambda: ...)`; the
+    # intelligence daemon's entry lives in __main__.py instead
+    # (`sys.exit(main(IntelligenceDaemon, ...))`) — same common.main,
+    # same pidfile guard via Daemon.run_forever, different file.
+    _ENTRY = {"intelligence": ("__main__.py",
+                               "main(IntelligenceDaemon")}
     for name in ROSTER_MODULES:
-        init = os.path.join(REPO, "daemon", name, "__init__.py")
+        entry_file, main_call = _ENTRY.get(
+            name, ("__init__.py", "return main(lambda:"))
+        init = os.path.join(REPO, "daemon", name, entry_file)
         src = open(init).read()
         check("module daemon %s sets name" % name,
               ('name = "%s"' % name) in src)
         check("module daemon %s main_entry uses common.main" % name,
-              "return main(lambda:" in src)
+              main_call in src)
     for name in ROSTER_SCRIPTS:
         path = os.path.join(REPO, "scripts", name)
         stmts = _main_first_statements(path)

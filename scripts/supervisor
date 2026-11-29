@@ -117,6 +117,15 @@ ROSTER = [
     _module("market_monitor"), _module("signal_monitor"),
     _module("position_monitor"), _module("health_monitor"),
     _module("telegram"), _module("launch_scanner"),
+    # intelligence ADDED 2026-11-29 (Phase 3 item (m)): the
+    # intelligence runtime daemon (daemon.intelligence) joins the
+    # roster under the same supervision as the other module daemons
+    # (start, monitor, restart on exit, backoff/storm guard). Its
+    # startup rebuilds the token registry from the durable store at
+    # $FOREX_AGENT_HOME/intelligence/events.db (canonical path, N3);
+    # health is checked by the AGT scheduler job
+    # intelligence-health-check. Streams come from INTELLIGENCE_STREAMS.
+    _module("intelligence"),
     # degen-feed REMOVED 2026-10-30 (degen lane permanent kill, user
     # order: lane not useful, remove forever; do not re-add without his
     # explicit word).
@@ -416,7 +425,7 @@ class Supervisor:
 
 
 def _active_roster():
-    """The roster the supervisor actually runs. Normally all 28.
+    """The roster the supervisor actually runs. Normally all 29.
     FOREX_SUPERVISOR_ONLY (comma-separated daemon names) restricts
     it — test/validation ONLY (proving the spawn path with one
     daemon in a scratch home without adopting the live fleet).

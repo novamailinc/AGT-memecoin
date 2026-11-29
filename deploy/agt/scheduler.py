@@ -7,7 +7,7 @@ relied on from the VM scheduler therefore runs as a loop inside this
 deployment.
 
 Job inventory — verified against the live scheduler on 2026-11-22
-(cron.list). 19 enabled bot jobs get a loop equivalent here; 7 disabled
+(cron.list). 20 enabled bot jobs get a loop equivalent here; 7 disabled
 bot jobs are listed with enabled=False and are NOT scheduled; system
 jobs (feed-pulse x24, deterministic-doctor, profile-image, heartbeat)
 and AgentLink jobs are NOT part of this deployment and are excluded.
@@ -85,6 +85,24 @@ JOBS = (
      "timeout_s": 300, "status": "ready",
      "notes": "Exits 1 while a spike is active; Telegram ping on "
               "transition into a spike is sent by the script itself."},
+    {"id": "intelligence-health-check",
+     "source": "intelligence-health-check",
+     "title": "Intelligence daemon health check (every 5 min)",
+     "cadence": {"kind": "interval", "every_s": 300},
+     "command": ["python3", "scripts/intelligence-health-check"],
+     "timeout_s": 300, "status": "ready",
+     "notes": "Phase 3 item (m), 2026-11-29: the intelligence daemon "
+              "is supervised by the resident supervisor (scripts/"
+              "supervisor roster), but supervision only proves the "
+              "process is alive. This job proves it came up healthy: "
+              "it reads $FOREX_AGENT_HOME/intelligence/status.json "
+              "and exits 0 only when the runtime reports state ok "
+              "with a fresh timestamp (daemon.intelligence.runtime."
+              "intelligence_usable, fail-closed). It never restarts "
+              "anything — restarts stay with the supervisor. New job "
+              "with no VM cron predecessor. An unconfigured daemon "
+              "(no INTELLIGENCE_STREAMS) fails this check by design "
+              "until streams are configured."},
     # --- 30-minute loop ---
     {"id": "bot-self-audit", "source": "bot-self-audit",
      "title": "Bot self-audit + auto-repair (30 min)",

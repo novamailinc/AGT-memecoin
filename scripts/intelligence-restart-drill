@@ -1,0 +1,285 @@
+#!/usr/bin/env python3
+"""Intelligence restart drill (Phase 3 item (m), 2026-11-29).
+
+Proves end to end, against a scratch FOREX_AGENT_HOME, that the
+supervised intelligence daemon survives a kill:
+
+  1. Seed the canonical live store
+     $FOREX_AGENT_HOME/intelligence/events.db (STATE_DIR /
+     DEFAULT_DB_NAME, owned by daemon.intelligence.events.event_store)
+     with one verified, applied token-created event, through the real
+     event pipeline (EventProcessor over the atx_create fixture) —
+     never by hand-writing rows.
+  2. Start the REAL resident supervisor (scripts/supervisor) with its
+     roster restricted to the intelligence daemon only
+     (FOREX_SUPERVISOR_ONLY=intelligence) and process adoption
+     pointed at a scratch proc dir (FOREX_SUPERVISOR_PROC_DIR), so
+     the drill never touches a live daemon.
+  3. Wait for the daemon to come up under supervision and for its
+     first cycle to rebuild the in-memory registry from the durable
+     store (status.json rebuilt_from_store >= 1, registry_tokens >= 1).
+  4. SIGTERM the daemon, wait for the supervisor to restart it
+     (new pid, restarts counter incremented), and wait for the new
+     process to rebuild from the same durable store again — i.e.
+     the item (h) restart rebuild actually runs after a supervised
+     restart, not just in a unit test.
+  5. Stop the supervisor, kill the daemon, remove the scratch home
+     (unless --keep-home).
+
+Exit 0 on DRILL PASS, 1 on DRILL FAIL (reason printed), 2 on usage
+error. The drill starts no trading path, calls no live provider
+(no INTELLIGENCE_STREAMS are configured, so the daemon runs
+unconfigured and makes no RPC calls), and moves no money.
+
+Usage: scripts/intelligence-restart-drill [--home DIR]
+       [--timeout S] [--keep-home]
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+DEFAULT_TIMEOUT_S = 240.0
+
+
+def log(msg):
+    print("DRILL " + msg, flush=True)
+
+
+def _seed_store(home):
+    """Seed the canonical store with one verified, applied event.
+
+    Returns (store_path, event_id). Uses the real pipeline:
+    EventProcessor over tests/data/intelligence/atx_create.json.
+    """
+    from daemon.intelligence.events.event_store import (
+        DEFAULT_DB_NAME, STATE_DIR, EventStore, default_db_path)
+    from daemon.intelligence.events.event_processor import EventProcessor
+    os.environ["FOREX_AGENT_HOME"] = home
+    store_path = os.path.join(home, STATE_DIR, DEFAULT_DB_NAME)
+    assert store_path == default_db_path(), \
+        "canonical path drift: %s != %s" % (store_path, default_db_path())
+    store = EventStore(path=store_path)
+    store.open()
+    try:
+        fixture = os.path.join(ROOT, "tests", "data", "intelligence",
+                               "atx_create.json")
+        with open(fixture) as fh:
+            wrap = json.load(fh)
+        tx = wrap.get("transaction") or wrap
+        proc = EventProcessor(store)
+        outcome, event_id = proc.process_transaction(
+            "restart-drill", tx, commitment="finalized",
+            kind="getTransaction", stream_key=None)
+        if outcome != "applied" or not event_id:
+            raise RuntimeError("seed event not applied: outcome=%s"
+                               % outcome)
+        if not store.is_applied(event_id):
+            raise RuntimeError("seed event not durably applied")
+        if store.count_applied() < 1:
+            raise RuntimeError("durable applied set is empty after seed")
+    finally:
+        store.close()
+    return store_path, event_id
+
+
+def _read_json(path):
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _supervisor_daemon(sup_state_path):
+    """(pid, state, restarts) of the intelligence daemon in the
+    supervisor state file, or (0, None, 0) when not there yet."""
+    st = _read_json(sup_state_path)
+    if not st:
+        return 0, None, 0
+    d = (st.get("daemons") or {}).get("intelligence") or {}
+    return d.get("pid") or 0, d.get("state"), d.get("restarts") or 0
+
+
+def _wait_until(deadline, what, check):
+    while True:
+        got = check()
+        if got is not None:
+            return got
+        if time.time() >= deadline:
+            raise TimeoutError("timed out waiting for %s" % what)
+        time.sleep(0.5)
+
+
+def _pid_alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _wait_status_rebuilt(status_path, deadline, after_ts=None):
+    """status.json showing a rebuild from the store (rebuilt >= 1,
+    registry >= 1), written after after_ts when given."""
+    def check():
+        st = _read_json(status_path)
+        if not st:
+            return None
+        if after_ts is not None:
+            mtime = None
+            try:
+                mtime = os.path.getmtime(status_path)
+            except OSError:
+                return None
+            if mtime <= after_ts:
+                return None
+        if (st.get("rebuilt_from_store") or 0) >= 1 and \
+                (st.get("registry_tokens") or 0) >= 1:
+            return st
+        return None
+    return _wait_until(deadline, "status rebuild", check)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    home = None
+    timeout_s = DEFAULT_TIMEOUT_S
+    keep_home = False
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--home" and i + 1 < len(argv):
+            home = argv[i + 1]
+            i += 2
+        elif arg == "--timeout" and i + 1 < len(argv):
+            try:
+                timeout_s = float(argv[i + 1])
+            except ValueError:
+                print("DRILL FAIL bad --timeout value", file=sys.stderr)
+                return 2
+            i += 2
+        elif arg == "--keep-home":
+            keep_home = True
+            i += 1
+        else:
+            print("usage: intelligence-restart-drill [--home DIR] "
+                  "[--timeout S] [--keep-home]", file=sys.stderr)
+            return 2
+    made_home = home is None
+    if made_home:
+        home = tempfile.mkdtemp(prefix="intelligence-drill-home_")
+    else:
+        os.makedirs(home, exist_ok=True)
+    sup_proc = None
+    daemon_pid = 0
+    deadline = time.time() + timeout_s
+    try:
+        store_path, event_id = _seed_store(home)
+        log("seed: canonical store %s event %s verified+applied "
+            "(applied=%d)" % (store_path, event_id[:12], 1))
+        proc_dir = os.path.join(home, "proc-scratch")
+        os.makedirs(proc_dir, exist_ok=True)
+        sup_state = os.path.join(home, "supervisor_state.json")
+        status_path = os.path.join(home, "intelligence", "status.json")
+        env = dict(os.environ)
+        env["FOREX_AGENT_HOME"] = home
+        env["FOREX_SUPERVISOR_ONLY"] = "intelligence"
+        env["FOREX_SUPERVISOR_PROC_DIR"] = proc_dir
+        env.pop("INTELLIGENCE_STREAMS", None)
+        logf = open(os.path.join(home, "supervisor-drill.log"), "ab")
+        sup_proc = subprocess.Popen(
+            [sys.executable, os.path.join(ROOT, "scripts", "supervisor")],
+            cwd=ROOT, env=env, stdout=logf, stderr=subprocess.STDOUT,
+            start_new_session=True)
+        log("supervisor: started pid=%d (roster restricted to "
+            "intelligence)" % sup_proc.pid)
+
+        def _up():
+            pid, state, restarts = _supervisor_daemon(sup_state)
+            if pid and _pid_alive(pid):
+                return (pid, state, restarts)
+            return None
+        daemon_pid, _state, restarts0 = _wait_until(
+            deadline, "daemon start under supervisor", _up)
+        pid1 = daemon_pid
+        log("start: daemon pid=%d state=%s restarts=%d"
+            % (daemon_pid, _state, restarts0))
+        st = _wait_status_rebuilt(status_path, deadline)
+        log("rebuild: first cycle rebuilt_from_store=%d "
+            "registry_tokens=%d state=%s"
+            % (st["rebuilt_from_store"], st["registry_tokens"],
+               st["state"]))
+
+        kill_ts = time.time()
+        os.kill(daemon_pid, signal.SIGTERM)
+        log("kill: SIGTERM daemon pid=%d" % daemon_pid)
+        _wait_until(min(deadline, kill_ts + 30),
+                    "daemon exit",
+                    lambda: True if not _pid_alive(daemon_pid) else None)
+        log("kill: daemon pid=%d exited" % daemon_pid)
+
+        def _respawned():
+            pid, state, restarts = _supervisor_daemon(sup_state)
+            if pid and pid != daemon_pid and _pid_alive(pid) \
+                    and restarts > restarts0:
+                return (pid, state, restarts)
+            return None
+        pid2, _state2, restarts1 = _wait_until(
+            deadline, "supervisor restart", _respawned)
+        daemon_pid = pid2
+        log("restart: supervisor respawned daemon pid=%d state=%s "
+            "restarts=%d" % (pid2, _state2, restarts1))
+        st2 = _wait_status_rebuilt(status_path, deadline,
+                                   after_ts=kill_ts)
+        log("rebuild: restarted daemon rebuilt_from_store=%d "
+            "registry_tokens=%d state=%s"
+            % (st2["rebuilt_from_store"], st2["registry_tokens"],
+               st2["state"]))
+        log("PASS: daemon restarted under supervision and rebuilt "
+            "its registry from the durable store")
+        print("DRILL PASS: killed pid %d, supervisor restarted it as "
+              "pid %d (restarts %d -> %d), registry rebuilt from %s "
+              "(rebuilt_from_store=%d, registry_tokens=%d)" % (
+                  pid1, pid2, restarts0, restarts1,
+                  store_path, st2["rebuilt_from_store"],
+                  st2["registry_tokens"]))
+        return 0
+    except (TimeoutError, RuntimeError, AssertionError) as exc:
+        print("DRILL FAIL: %s" % exc, file=sys.stderr)
+        return 1
+    finally:
+        if sup_proc is not None and sup_proc.poll() is None:
+            sup_proc.terminate()
+            try:
+                sup_proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                sup_proc.kill()
+                sup_proc.wait(timeout=10)
+        if daemon_pid and _pid_alive(daemon_pid):
+            try:
+                os.kill(daemon_pid, signal.SIGTERM)
+                for _ in range(20):
+                    if not _pid_alive(daemon_pid):
+                        break
+                    time.sleep(0.5)
+                else:
+                    os.kill(daemon_pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if made_home and not keep_home:
+            shutil.rmtree(home, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

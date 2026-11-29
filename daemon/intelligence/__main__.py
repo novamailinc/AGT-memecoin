@@ -1,9 +1,14 @@
 """`python3 -m daemon.intelligence`: the intelligence runtime daemon.
 
-NOT in any supervisor roster and not started by anything in the repo: a
-person has to run it, or add it to the roster in a separate reviewed
-change. With no INTELLIGENCE_STREAMS configured it runs idle and reports
-state "unconfigured" (never "ok"). Shadow only; no trading path.
+Supervised by the resident supervisor (scripts/supervisor roster
+entry `daemon.intelligence`, Phase 3 item (m) 2026-11-29) and
+health-checked every 5 min by the AGT scheduler job
+`intelligence-health-check` (deploy/agt/scheduler.py), which exits 0
+only when the runtime reports state "ok" with a fresh status.json.
+Streams come from INTELLIGENCE_STREAMS (`key=address,...`, parsed by
+daemon.intelligence.runtime.parse_streams); with none configured it
+runs idle and reports state "unconfigured" (never "ok"). Shadow only;
+no trading path.
 """
 import logging
 import sys

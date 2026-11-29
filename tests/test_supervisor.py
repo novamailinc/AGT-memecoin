@@ -25,7 +25,7 @@ def check(name, cond):
 
 # roster sanity: every daemon the watchdog used to guard is present
 names = {s.name for s in S.ROSTER}
-for want in ("launch_scanner",
+for want in ("launch_scanner", "intelligence",
              "ceo-trader", "mirror-exits", "realtime-sync",
              "locked-liq-scan", "challenge-trader", "momentum-trader",
              "watcher-trader", "grad-select-trader",
@@ -41,7 +41,8 @@ check("sup: roster has no smart-select-trader",
 # 2026-11-02 on the user's permanent-kill order (unprofitable).
 # + live10-demo-mirror (2026-11-02 $10 split across live lanes;
 # paper-live-trader superseded same day, 0 trades — roster stays 28).
-check("sup: roster size 28", len(S.ROSTER) == 28)
+# + intelligence (2026-11-29 Phase 3 item (m) — roster is 29).
+check("sup: roster size 29", len(S.ROSTER) == 29)
 
 # backoff ladder: 1,2,5,15,60,60...
 p = S.RestartPolicy()

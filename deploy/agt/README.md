@@ -56,7 +56,7 @@ plus this package's own status dashboard over the tunnel.
 | `manifest.json` | Deployment manifest: repo URL, `main` branch, start command, port 8765, env list (names only). |
 | `start.sh` | Start command. Credential preflight (fail closed) → version record → file bridge → env validation → DB init → supervisor + scheduler + dashboard. `--preflight-only` and `--smoke-test` modes for local validation. |
 | `credentials.py` | Env-var credential resolution + fail-closed startup check + runtime file bridge for file-only readers. Never logs values. |
-| `scheduler.py` | In-deployment scheduler: loop equivalents for all 19 enabled bot cron jobs; 7 disabled jobs listed, not scheduled. The hourly backup job runs `scripts/forex-backup` then `backup_verify.py --verify-latest`. `--list`, `--dry-run`, `--once <job>`, `--run`. |
+| `scheduler.py` | In-deployment scheduler: loop equivalents for all 20 enabled bot jobs (19 cron jobs + the Phase 3 intelligence-health-check job, which has no VM cron predecessor); 7 disabled jobs listed, not scheduled. The hourly backup job runs `scripts/forex-backup` then `backup_verify.py --verify-latest`. `--list`, `--dry-run`, `--once <job>`, `--run`. |
 | `status_server.py` | Read-only HTTP dashboard (127.0.0.1:8765): bot status, balances (void-excluded Live10 total with the raw total labelled beside it), open positions, recent trades, realized PnL, exposure, discovery activity, risk assessments, execution failures, RPC/provider health, killswitch status, scheduler state, deployment version, voided closes. Every field carries its source; fields with no source are `unimplemented`, never faked. |
 | `voided_closes.py` + `voided_closes.json` | The void list. Two voided 91GG closes (grad_raw 510.0x +$12,724.31, tranche 525.1x +$13,102.68 — bad exit prices, not wins). Applied at read time; the live ledgers are never edited. |
 | `backup_verify.py` | Backup verification (checksum, no credential material, ledgers parse, killswitch shadow, DB integrity) + off-phone export manifest. Run by the hourly backup job and by `healthcheck.sh`. |
@@ -247,7 +247,7 @@ backups run hourly and verify, and no daemon storm-holds.
 `tests/test_agt_packaging.py` (plain script, venv python — 129
 checks, 0 failed, 0 skipped). Covers: manifest validity, env-only
 credential startup (missing credential fails closed), scheduler
-enumeration completeness vs the 19 enabled bot cron jobs, dashboard
+enumeration completeness vs the 20 enabled bot jobs, dashboard
 serving real state (no invented fields) + the void list (raw vs
 void-excluded totals), the relocatable roster (fake prefix),
 supervisor spawn in an isolated scratch home, backup job

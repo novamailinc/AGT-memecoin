@@ -1,0 +1,21 @@
+{
+ "generated_utc": "2026-11-30T05:36:45Z",
+ "inputs": [
+  {
+   "path": "pilot_cohort.json",
+   "sha256": "a44fd58e996ac66575f798303b010afdc6f4134b963936b77dcbb414f7da659d",
+   "bytes": 531
+  },
+  {
+   "path": "raw/BwNDeMc9t36b1yk1z83oCyvGRxFi1yhwFRVqh1Bypump.json",
+   "sha256": "563cee5cac55f4b5b27f4e47e1c9f4d80823b069a56e7e86046111c8024c8735",
+   "bytes": 1758
+  }
+ ],
+ "n_histories": 1,
+ "n_excluded": 0,
+ "excluded": [],
+ "histories_sha256": "7febdb3407eb4d37a2f3c5648b6bc2d40a91090d772081f620e9b3db61839ee5",
+ "histories_bytes": 1735,
+ "grad_mcap_usd_assumption": 69000.0
+}

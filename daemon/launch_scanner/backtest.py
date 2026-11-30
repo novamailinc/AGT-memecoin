@@ -124,6 +124,13 @@ _DEFAULT_EXIT_RULES = {
     # From the peak, on the remainder, once peak reached >= 1.5x.
     "trailing_stop_pct": 30.0,
     "time_stop_h": 6.0,
+    # Hard stop (live grad ladder: 0.50x, limit_exits.py
+    # DEFAULT_HARD_STOP_MULT). None = disabled (engine default,
+    # preserves every pre-existing replay). When set, a quote at or
+    # below it sells the remainder at stop * 0.95 (the exit-study
+    # stop-fill haircut, limit_exits.py STOP_FILL_HAIRCUT), checked
+    # BEFORE the trailing leg, exactly as the live ladder orders it.
+    "hard_stop_mult": None,
 }
 
 
@@ -307,6 +314,9 @@ class BacktestEngine:
         self.tp_ladder: List[Tuple[float, float]] = sorted(ladder)
         self.trailing_stop_pct = _f(exitr.get("trailing_stop_pct"))
         self.time_stop_h = _f(exitr.get("time_stop_h"))
+        _hs = exitr.get("hard_stop_mult")
+        _hs_f = _f(_hs) if _hs is not None else 0.0
+        self.hard_stop_mult = _hs_f if 0.0 < _hs_f < 1.0 else None
 
     # -- entry ---------------------------------------------------------
     def _history_gate(self, hist: Dict[str, Any],
@@ -405,6 +415,8 @@ class BacktestEngine:
         peak = 1.0
         max_dd = 0.0
         exit_reason = "final"
+        exit_t = entry_t
+        last_t = entry_t
         last_mult = 1.0
 
         def _try_sell(frac_pos: float, raw_mult: float) -> float:
@@ -424,6 +436,7 @@ class BacktestEngine:
             if price <= 0:
                 continue
             t = _f(snap.get("t"))
+            last_t = t
             mult = price / entry_price
             last_mult = mult
             peak = max(peak, mult)
@@ -445,7 +458,23 @@ class BacktestEngine:
             if remainder <= 1e-12:
                 remainder = 0.0
                 exit_reason = "tp-all"
+                exit_t = t
                 break
+
+            # Hard stop (live ladder): checked BEFORE the trailing
+            # leg, so a quote that gaps straight through the trail
+            # trigger to below the stop never credits a trail fill
+            # it could not have had. Fills at stop * 0.95 (the
+            # exit-study stop-fill haircut, limit_exits.py).
+            if (self.hard_stop_mult is not None
+                    and mult <= self.hard_stop_mult):
+                got = _try_sell(remainder, self.hard_stop_mult * 0.95)
+                if got > 0.0 or not self.costs_enabled:
+                    proceeds += got
+                    remainder = 0.0
+                    exit_reason = "hard-stop"
+                    exit_t = t
+                    break
 
             # Trailing stop on the remainder (armed once peak >= 1.5x).
             if (self.trailing_stop_pct > 0 and peak >= 1.5
@@ -455,6 +484,7 @@ class BacktestEngine:
                     proceeds += got
                     remainder = 0.0
                     exit_reason = "trailing"
+                    exit_t = t
                     break
 
             # Time stop: sell the remainder at the deadline snapshot.
@@ -464,6 +494,7 @@ class BacktestEngine:
                     proceeds += got
                     remainder = 0.0
                     exit_reason = "time-stop"
+                    exit_t = t
                     break
 
         if remainder > 0:
@@ -471,6 +502,7 @@ class BacktestEngine:
             if got > 0.0 or not self.costs_enabled:
                 proceeds += got
                 remainder = 0.0
+                exit_t = last_t
             else:
                 exit_reason = "exit-failed"
         # Fixed per-position cost (e.g. token-account rent) in multiple
@@ -482,6 +514,7 @@ class BacktestEngine:
             # (timestamp-correctness is auditable from the report).
             "entry_t": entry_t,
             "entry_price": entry_price,
+            "exit_t": exit_t,
             "proceeds_mult": proceeds,
             "pnl_mult": proceeds - 1.0,
             "peak_mult": peak,
@@ -789,6 +822,7 @@ class BacktestEngine:
                 "narratives": [str(t) for t in narrs if str(t)],
                 "entry_t": trade.get("entry_t"),
                 "entry_price": trade.get("entry_price"),
+                "exit_t": trade.get("exit_t"),
                 "window_truncated": bool(hist.get("window_truncated")),
                 "series_gaps": int(hist.get("series_gaps") or 0),
                 # Qualified diagnostic, never a completeness proof;

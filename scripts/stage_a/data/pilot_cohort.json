@@ -1,0 +1,19 @@
+{
+ "generated_utc": "2026-11-30T05:36:45Z",
+ "window_s": 86400,
+ "n_tokens": 1,
+ "tokens": [
+  {
+   "mint": "BwNDeMc9t36b1yk1z83oCyvGRxFi1yhwFRVqh1Bypump",
+   "symbol": "",
+   "pool": "EbgSu4XBC99ihXHdcufdvcAZAVwZ2hdfu1UhMat7AWse",
+   "dex": "pumpswap",
+   "pool_created_at": 1795588875,
+   "source": "realstack-2026-11-25",
+   "n_candles": 13,
+   "raw_file": "raw/BwNDeMc9t36b1yk1z83oCyvGRxFi1yhwFRVqh1Bypump.json",
+   "raw_sha256": "563cee5cac55f4b5b27f4e47e1c9f4d80823b069a56e7e86046111c8024c8735",
+   "raw_bytes": 1758
+  }
+ ]
+}

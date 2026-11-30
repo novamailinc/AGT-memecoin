@@ -3765,3 +3765,134 @@ def snapshot(marks: Optional[Dict[str, Dict[str, Any]]] = None
     except Exception:
         logger.exception("paper_account: snapshot failed")
         return None
+
+
+def reset_demo_ledger(reason=None, now=None):
+    """Archive the current simulated ledger and start a fresh one
+    (Phase 3 Wave 2 Batch 9, item 4, section 16).
+
+    Demo reset, with explicit confirmation enforced by the caller
+    (the Telegram /demo_reset command, two step confirm). This
+    function is the create new ledger path: it NEVER deletes
+    history. The old ledger.json, its .bak shadow, and the
+    events.jsonl journal are moved (os.replace, same filesystem)
+    into ``paper_account/archive/demo_reset-<ts>-<account8>/``
+    with a manifest recording the old account summary, and a
+    fresh ledger is created from _new_ledger() with the same
+    configured starting balance (the $10 demo balance is
+    untouched: start_balance() reads the same owner config).
+
+    The reset itself is journaled in the NEW journal as a
+    ``demo_reset`` event naming the archive directory, the old
+    account_id and seq, and the old cash and open exposure, so
+    the new book carries its own provenance. The event carries
+    no seq, so reconciliation ignores it exactly like the
+    genesis ``create`` event.
+
+    Policy enforced HERE (defense in depth, the Telegram command
+    checks the same conditions before proposing): a ledger that
+    is unreadable or degraded is refused, never reset on top of,
+    because archiving a degraded book would destroy the evidence
+    a manual WAL reconciliation needs. Kill switch state and
+    open positions are the caller's policy, not this function's:
+    the command refuses while the kill switch is engaged and
+    requires a separate explicit acknowledgment when positions
+    are open.
+
+    Returns (ok, info): ok True with the new account_id, the
+    archive directory, and the old summary; ok False with an
+    error string. Never raises.
+    """
+    now = time.time() if now is None else now
+    try:
+        with _lock():
+            led, healthy, degraded = _load_locked()
+            if not healthy or led is None:
+                return False, {"error": "ledger unreadable, reset "
+                                        "refused"}
+            if degraded is not None:
+                return False, {"error": "ledger degraded (%s), reset "
+                                        "refused; reconcile the WAL "
+                                        "first" % degraded}
+            try:
+                view = _view_locked(led, None, None)
+            except Exception:
+                view = {}
+            old_account_id = led.get("account_id")
+            old_seq = led.get("seq")
+            # Lane state keeps open lots under "open" (the
+            # snapshot's "positions" list is derived from it).
+            old_open = sum(
+                len((st or {}).get("open") or [])
+                for st in (led.get("lanes") or {}).values()
+                if isinstance(st, dict))
+            stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
+            arch = os.path.join(
+                ACCOUNT_DIR, "archive",
+                "demo_reset-%s-%s" % (
+                    stamp, str(old_account_id or "unknown")[:8]))
+            try:
+                os.makedirs(arch, exist_ok=True)
+                moved = []
+                for name in ("ledger.json", "ledger.json.bak",
+                             "events.jsonl"):
+                    src = os.path.join(ACCOUNT_DIR, name)
+                    if os.path.exists(src):
+                        os.replace(src, os.path.join(arch, name))
+                        moved.append(name)
+                manifest = {
+                    "reset": "demo_reset",
+                    "reset_ts": now,
+                    "reason": reason,
+                    "old_account_id": old_account_id,
+                    "old_seq": old_seq,
+                    "old_cash": view.get("cash"),
+                    "old_cost_exposure": view.get("cost_exposure"),
+                    "old_open_positions": old_open,
+                    "old_realized_pnl": view.get("realized_pnl"),
+                    "archived_files": moved,
+                }
+                with open(os.path.join(arch, "manifest.json"),
+                          "w") as fh:
+                    json.dump(manifest, fh, indent=2, sort_keys=True)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            except Exception as exc:
+                return False, {"error": "archive failed (%s), "
+                                        "nothing was reset"
+                               % type(exc).__name__}
+            # Fresh book. The old journal is gone (archived), so
+            # these appends open a new journal; the ledger file is
+            # gone too, so no regeneration path can mistake the new
+            # book for the old generation.
+            new_led = _new_ledger()
+            try:
+                _TL.ident = new_led.get("account_id")
+            except Exception:
+                pass
+            _journal({"event": "create",
+                      "start_balance": new_led["start_balance"],
+                      "account_id": new_led["account_id"]})
+            _journal({"event": "demo_reset",
+                      "archived_dir": arch,
+                      "old_account_id": old_account_id,
+                      "old_seq": old_seq,
+                      "old_cash": view.get("cash"),
+                      "old_cost_exposure": view.get("cost_exposure"),
+                      "old_open_positions": old_open,
+                      "reason": reason})
+            _save_locked(new_led)
+            return True, {
+                "new_account_id": new_led.get("account_id"),
+                "start_balance": new_led.get("start_balance"),
+                "archived_dir": arch,
+                "old_account_id": old_account_id,
+                "old_seq": old_seq,
+                "old_cash": view.get("cash"),
+                "old_cost_exposure": view.get("cost_exposure"),
+                "old_open_positions": old_open,
+            }
+    except Exception as exc:
+        logger.exception("paper_account: demo reset failed")
+        return False, {"error": "reset failed: %s"
+                       % type(exc).__name__}

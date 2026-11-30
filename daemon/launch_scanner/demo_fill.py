@@ -94,6 +94,55 @@ def _route_labels(q):
     return out
 
 
+def read_failed_attempts(home=None, limit=10):
+    """Read-only failed execution report (Phase 3 Wave 2 Batch 9,
+    item 3, section 16).
+
+    Reads the durable demo-fill journal (``demo_fill_journal.json``
+    under the operator home) and returns the failed attempts it
+    records, newest first, capped at ``limit``. The journal is the
+    same one ``DemoFiller.failed_attempts()`` counts from, so the
+    total here and that count agree. Returns None when no journal
+    file exists yet (no failed executions recorded, not zero by
+    assumption); a corrupt or unreadable journal returns a dict
+    with ``total`` None and an ``error`` string, never a guessed
+    zero. Never raises, never creates the file, never takes the
+    journal lock (a reporting read must not block execution).
+    """
+    home = home or os.environ.get("FOREX_AGENT_HOME", ".")
+    path = os.path.join(home, "demo_fill_journal.json")
+    try:
+        with open(path) as fh:
+            journal = json.load(fh)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {"total": None, "attempts": [],
+                "error": "demo-fill journal unreadable"}
+    if not isinstance(journal, dict) \
+            or not isinstance(journal.get("attempts"), list):
+        return {"total": None, "attempts": [],
+                "error": "demo-fill journal malformed"}
+    attempts = [a for a in journal["attempts"]
+                if isinstance(a, dict)]
+    attempts.sort(key=lambda a: a.get("ts") or 0, reverse=True)
+    trimmed = []
+    for a in attempts[:max(0, int(limit))]:
+        detail = a.get("detail") if isinstance(
+            a.get("detail"), dict) else {}
+        trimmed.append({
+            "op_id": a.get("op_id"),
+            "side": a.get("side"),
+            "mint": a.get("mint"),
+            "reason": a.get("reason"),
+            "ts": a.get("ts"),
+            "fee_lamports_lost": detail.get("fee_lamports_lost"),
+            "fee_booked": detail.get("fee_booked"),
+        })
+    return {"total": len(attempts), "attempts": trimmed,
+            "error": None}
+
+
 class DemoFiller:
     def __init__(self, jupiter, sol_usd_fn, decimals_fn, journal_path=None, seed=None,
                  latency_seconds=2.0, hourly_vol=0.12, now_fn=time.time, fee_sink=None, fx_age_cap_fn=None):

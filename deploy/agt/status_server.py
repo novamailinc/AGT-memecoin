@@ -66,6 +66,76 @@ ROUTER_HEALTH_STALE_S = 900.0
 _PROVIDER_HEALTH_MODULE = None
 _PROVIDER_HEALTH_TRIED = False
 
+_PORTFOLIO_VIEW_MODULE = None
+_PORTFOLIO_VIEW_TRIED = False
+_PAPER_ACCOUNT_MODULES = {}
+
+
+def _repo_root():
+    return os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+
+
+def _load_portfolio_view_module():
+    """Load daemon.launch_scanner.portfolio_view by file path,
+    without importing the daemon package (its __init__ chain is
+    the scanner monolith and must not be a dashboard dependency).
+    The view module itself imports only stdlib at load time; its
+    daemon imports are lazy and only run when a snapshot is read
+    without one supplied, which read_portfolio never does.
+    Returns the module, or None when it cannot be loaded.
+    """
+    global _PORTFOLIO_VIEW_MODULE, _PORTFOLIO_VIEW_TRIED
+    if _PORTFOLIO_VIEW_TRIED:
+        return _PORTFOLIO_VIEW_MODULE
+    _PORTFOLIO_VIEW_TRIED = True
+    path = os.path.join(
+        _repo_root(), "daemon", "launch_scanner",
+        "portfolio_view.py")
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_agt_portfolio_view", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PORTFOLIO_VIEW_MODULE = module
+    except Exception:
+        _PORTFOLIO_VIEW_MODULE = None
+    return _PORTFOLIO_VIEW_MODULE
+
+
+def _load_paper_account_module(home):
+    """Load daemon.launch_scanner.paper_account by file path for
+    one operator home (cached per home). The module is stdlib
+    only, so a by-file load is safe; its module-level HOME is
+    resolved from the environment at exec time, so the env is
+    set to ``home`` for the exec and restored after. The account
+    lock is an flock on the lock file, so separate per-home
+    module instances still exclude each other correctly.
+    Returns the module, or None when it cannot be loaded.
+    """
+    if home in _PAPER_ACCOUNT_MODULES:
+        return _PAPER_ACCOUNT_MODULES[home]
+    path = os.path.join(
+        _repo_root(), "daemon", "launch_scanner",
+        "paper_account.py")
+    prev = os.environ.get("FOREX_AGENT_HOME")
+    try:
+        os.environ["FOREX_AGENT_HOME"] = home
+        spec = importlib.util.spec_from_file_location(
+            "_agt_paper_account_%d" % abs(hash(home)), path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PAPER_ACCOUNT_MODULES[home] = module
+        return module
+    except Exception:
+        _PAPER_ACCOUNT_MODULES[home] = None
+        return None
+    finally:
+        if prev is None:
+            os.environ.pop("FOREX_AGENT_HOME", None)
+        else:
+            os.environ["FOREX_AGENT_HOME"] = prev
+
 
 def _load_provider_health_module():
     """Load daemon.intelligence.acquisition.provider_health by file
@@ -332,6 +402,70 @@ def read_positions(home):
                                  "their own stake_usd",
         "missing_ledgers": missing or None},
         reason="; ".join(missing) if missing else None)
+
+
+def read_portfolio(home):
+    """Portfolio read model (Batch 9, item 1, section 15).
+
+    The one portfolio view (exposure by lane/mint/deployer,
+    reserved capital, marked equity, unrealized P/L, per-position
+    exit urgency) built from the shared paper account ledger.
+    Read-only: the view never trades, gates, or reorders. Marks
+    are not collected here (the dashboard does no live price
+    reads), so marked fields report unavailable when no marks
+    were supplied, never a book-value substitute; the fusion
+    journal is not consulted either (this server stays stdlib
+    only), so exit urgency here reflects lane stamped signals
+    only and the view says so (``fusion_checked`` False).
+    """
+    # Existence first, before any snapshot read: reading the
+    # snapshot would CREATE a ledger on first run, and this
+    # read-only dashboard must never create state.
+    if not os.path.exists(os.path.join(
+            home, "paper_account", "ledger.json")):
+        return _section(
+            "unavailable", "paper_account/ledger.json",
+            reason="no demo account ledger found")
+    module = _load_portfolio_view_module()
+    if module is None:
+        return _section(
+            "unavailable", "daemon/launch_scanner/portfolio_view.py",
+            reason="portfolio view module could not be loaded")
+    pa_module = _load_paper_account_module(home)
+    if pa_module is None:
+        return _section(
+            "unavailable", "paper_account/ledger.json",
+            reason="paper account module could not be loaded")
+    try:
+        snap = pa_module.snapshot()
+    except Exception as exc:
+        return _section(
+            "unavailable", "paper_account/ledger.json",
+            reason="paper account snapshot failed: %s" % exc)
+    if snap is None:
+        return _section(
+            "unavailable", "paper_account/ledger.json",
+            reason="shared paper account ledger unreadable")
+    lanes = [ln for ln in (snap.get("lanes") or {})]
+    try:
+        details = module.lane_details_from_home(home, lanes)
+    except Exception:
+        details = {}
+    try:
+        view = module.build_portfolio_view(
+            snapshot=snap, home=home, details=details,
+            check_fusion=False)
+    except Exception as exc:
+        return _section(
+            "unavailable", "paper_account/ledger.json",
+            reason="portfolio build failed: %s" % exc)
+    if not view.get("available"):
+        return _section(
+            "unavailable", "paper_account/ledger.json",
+            reason=view.get("reason") or "portfolio unavailable")
+    return _section(
+        "ok", "paper_account/ledger.json + <lane>_ledger.json",
+        view)
 
 
 def read_recent_trades(home, limit=10):
@@ -891,6 +1025,7 @@ def collect_status(home=None):
         "heartbeat": hb,
         "balances": read_balances(home),
         "open_positions": read_positions(home),
+        "portfolio": read_portfolio(home),
         "recent_trades": read_recent_trades(home),
         "pnl": read_pnl(home),
         "killswitch": read_killswitch(home),

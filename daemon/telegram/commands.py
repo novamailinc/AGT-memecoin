@@ -142,6 +142,9 @@ HELP_TEXT = (
     "/review — weekly learner review on demand (proposals, grades, win rate)\n"
     "/config — owner risk settings (saved but INACTIVE until enforcement is wired)\n"
     "/config_set <key> <value> — set one (two-step confirm; never live/mainnet)\n"
+    "/providers: provider health from the durable health record (read-only)\n"
+    "/failures: recent failed demo executions from the demo-fill journal (read-only)\n"
+    "/demo_reset: start a fresh simulated ledger, old ledger archived (two-step confirm)\n"
     "🎚 personal filters (tighten-only, never loosen the gates):\n"
     "/minscore <0-100>|off — only signal cards at/above your score\n"
     "/lane <lowcap|established|both> — momentum lane filter\n"
@@ -252,7 +255,7 @@ def handle_message(ctx: HandlerContext, chat_id: Any, user_id: Any,
 
     mutating = cmd in ("trade", "close", "closeall", "resume", "confirm",
                        "halt", "add", "sethelius", "heliuskey", "repair",
-                       "config_set")
+                       "config_set", "demo_reset")
     if not sec.check_rate(chat_id, mutating=mutating):
         ctx.send(chat_id, "⏳ Slow down — rate limit hit. Try again in a few seconds.", None)
         return
@@ -550,10 +553,12 @@ def _status_mode_lines():
     """Request section 16: the control room must NEVER make the operating
     mode ambiguous. Every claim below comes from explicit, checked
     runtime evidence - configured state, runtime freshness, and the
-    enforced mainnet gates - and conflicting or missing evidence reports
-    UNKNOWN instead of an inferred mode. Ledger files alone never
-    establish a live-market demo: offline genesis and tests create them
-    too.
+    enforced mainnet gates - and the mode verdict itself comes from
+    the authoritative mode record (daemon/mode_record.py: trading_mode
+    plus qualification state plus armed flag), refreshed from its
+    sources on every read, never inferred from the observed states.
+    Ledger files alone never establish a live-market demo: offline
+    genesis and tests create them too.
 
     Mainnet status reflects the ENFORCED gates in
     broker.memecoin.execution.mainnet_executor: the live executor
@@ -622,19 +627,43 @@ def _status_mode_lines():
         "scanner cycle %ds ago (market-feed freshness not separately "
         "tracked)" % int(age)))
 
-    # --- mode verdict: only an explicit authoritative mode record ----
-    # No component above PROVES an operating mode: a fresh scanner
-    # heartbeat can come from offline/fixture operation, a ledger can
-    # come from genesis or tests, and their absence proves nothing
-    # either. The system today has no explicit authoritative mode
-    # record, so the honest verdict is UNKNOWN - observed states are
-    # reported separately above and never fused into an inferred mode.
-    if armed:
-        lines.append("Mode: UNKNOWN/CONFLICT (mainnet deployment marker "
-                     "is armed; verify immediately)")
+    # --- mode verdict: the authoritative mode record ----------------
+    # Batch 9: the observed states above are reported separately and
+    # never fused into an inferred mode. The verdict comes from the
+    # durable mode record, refreshed from owner_config, the
+    # qualification registry, and the deployment marker on every
+    # read. An armed marker against a paper-only record is still a
+    # conflict to investigate, exactly as before.
+    try:
+        from daemon import mode_record as _mr
+    except Exception:
+        try:
+            import mode_record as _mr  # type: ignore
+        except Exception:
+            _mr = None
+    if _mr is None:
+        lines.append("Mode: UNKNOWN (mode record unreadable)")
     else:
-        lines.append("Mode: UNKNOWN (no explicit authoritative mode "
-                     "configuration; observed states above)")
+        try:
+            record = _mr.refresh(home)
+        except Exception:
+            record = None
+        if not isinstance(record, dict):
+            lines.append("Mode: UNKNOWN (mode record unreadable)")
+        else:
+            if record.get("armed"):
+                lines.append("Mode: UNKNOWN/CONFLICT (mainnet "
+                             "deployment marker is armed; verify "
+                             "immediately)")
+            else:
+                lines.append("Mode: %s"
+                             % _mr.mode_display_name(record))
+            lines.append("Qualification: %s"
+                         % record.get("qualification_state"))
+            lines.append("Mode record: mode_record.json "
+                         "(trading_mode source: %s)"
+                         % ((record.get("sources") or {}).get(
+                             "trading_mode") or ""))
     return lines
 
 
@@ -790,6 +819,12 @@ def _cmd_positions(ctx, chat_id, user_id, update_id, args):
             n, lines = _demo_positions_lines(snap)
             header = "🧪 Demo positions (SIMULATED, %d open):" % n
             sections.append("\n".join([header] + (lines or ["(none)"])))
+            # Batch 9: the one portfolio read model (exposure by
+            # lane/mint/deployer, reserved capital, marked equity,
+            # unrealized P/L, per-position exit urgency). Read-only.
+            plines = _portfolio_lines(snap)
+            if plines is not None:
+                sections.append("\n".join(plines))
     if sel in ("", "forex"):
         try:
             res = ctx.tools.forex_get_positions()
@@ -807,6 +842,84 @@ def _cmd_positions(ctx, chat_id, user_id, update_id, args):
                 lines.append("(none)")
             sections.append("\n".join(lines))
     ctx.send(chat_id, "\n\n".join(sections), None)
+
+
+def _portfolio_lines(snap):
+    """Portfolio read-model lines for one demo snapshot, or None.
+
+    Marks are collected best effort through account_marks (a
+    failure leaves marks absent and the view reports marked
+    equity unavailable, never a guessed value); lane detail is
+    read best effort from the lane ledger files for deployer and
+    stamped exit urgency. Never raises into a handler.
+    """
+    try:
+        try:
+            from daemon.launch_scanner import portfolio_view as _pv
+        except Exception:
+            import portfolio_view as _pv  # type: ignore
+        home = os.environ.get("FOREX_AGENT_HOME") or os.path.expanduser(
+            "~/.forex-agent")
+        marks = None
+        try:
+            if snap is not None and (snap.get("lanes") or {}):
+                try:
+                    from daemon.launch_scanner import account_marks as _am
+                except Exception:
+                    import account_marks as _am  # type: ignore
+                marks = _am.collect_marks()
+        except Exception:
+            marks = None
+        details = None
+        try:
+            lanes = [ln for ln in (snap.get("lanes") or {})]
+            details = _pv.lane_details_from_home(home, lanes)
+        except Exception:
+            details = None
+        view = _pv.build_portfolio_view(snapshot=snap, marks=marks,
+                                        home=home, details=details)
+        return _pv.format_lines(view)
+    except Exception:
+        return None
+
+
+def _demo_open_positions():
+    """(open count, cost exposure) for the demo book, or (None,
+    None) when the ledger is unreadable. Never raises."""
+    try:
+        snap = _demo_snapshot()
+    except Exception:
+        return None, None
+    if not isinstance(snap, dict):
+        return None, None
+    n = 0
+    for st in (snap.get("lanes") or {}).values():
+        if isinstance(st, dict):
+            n += len(st.get("positions") or [])
+    try:
+        basis = float(snap.get("cost_exposure") or 0.0)
+    except (TypeError, ValueError):
+        basis = 0.0
+    return n, basis
+
+
+def _reset_kill_engaged():
+    """Kill-switch state for the demo-reset policy: True engaged,
+    False clear, None unreadable (module unreadable). An
+    unreadable latch counts as ENGAGED inside killswitch itself,
+    so a True here always means refuse. Never raises.
+    """
+    try:
+        try:
+            from daemon.launch_scanner import killswitch as _ks
+        except Exception:
+            import killswitch as _ks  # type: ignore
+    except Exception:
+        return None
+    try:
+        return bool(_ks._human_halt_engaged())
+    except Exception:
+        return True
 
 
 def _entry_intent_lines():
@@ -933,6 +1046,223 @@ def _cmd_perf(ctx, chat_id, user_id, update_id, args):
             sections.append("📊 Forex performance (%dd, legacy "
                             "facade): %s" % (days, res))
     ctx.send(chat_id, "\n\n".join(sections), None)
+
+
+def _cmd_providers(ctx, chat_id, user_id, update_id, args):
+    """Read-only provider health from the durable health record
+    (Batch 9, item 3, section 16). The record is the one the
+    acquisition router persists (provider_health.HealthMonitor);
+    a missing file reports health UNKNOWN, never ok, and a stale
+    file is labelled last known. No behaviour change: this only
+    reads.
+    """
+    home = os.environ.get("FOREX_AGENT_HOME") or os.path.expanduser(
+        "~/.forex-agent")
+    try:
+        try:
+            from daemon.intelligence.acquisition import provider_health as _ph
+        except Exception:
+            import provider_health as _ph  # type: ignore
+    except Exception:
+        _ph = None
+    if _ph is None:
+        ctx.send(chat_id, "Provider health unavailable: the provider "
+                 "health module could not be loaded.", None)
+        return
+    try:
+        durable = _ph.read_durable_statuses(home)
+    except Exception:
+        durable = None
+    if durable is None:
+        ctx.send(chat_id,
+                 "Provider health unknown: no durable health file yet "
+                 "(acquisition_provider_health.json under the operator "
+                 "home is written by the acquisition router when a "
+                 "breaker trips, a monthly quota 429 lands, or a "
+                 "WebSocket handshake outcome is recorded). Until then "
+                 "provider health is unknown, never assumed ok.", None)
+        return
+    lines = ["Provider status (durable health record):"]
+    providers = durable.get("providers") or {}
+    if not providers:
+        lines.append("(no providers recorded)")
+    for name in sorted(providers):
+        lines.append("  %s: %s" % (name, providers[name]))
+    age = durable.get("age_s")
+    lines.append("Record age: %ss%s"
+                 % (age, " (stale: last known, not current)"
+                    if durable.get("stale") else ""))
+    try:
+        alert_path = os.path.join(
+            home, "acquisition_public_fallback_alert.json")
+        if os.path.exists(alert_path):
+            with open(alert_path, encoding="utf-8") as fh:
+                alert = json.load(fh)
+            if isinstance(alert, dict) and alert.get("message"):
+                lines.append("Alert: %s" % alert["message"])
+    except Exception:
+        pass
+    ctx.send(chat_id, "\n".join(lines), None)
+
+
+def _cmd_failures(ctx, chat_id, user_id, update_id, args):
+    """Read-only failed demo executions from the demo-fill journal
+    (Batch 9, item 3, section 16). The total agrees with
+    demo_fill.failed_attempts(); the list shows the most recent
+    attempts with reason and fee outcome. A missing journal means
+    none recorded, never zero by assumption. No behaviour change:
+    this only reads.
+    """
+    home = os.environ.get("FOREX_AGENT_HOME") or os.path.expanduser(
+        "~/.forex-agent")
+    try:
+        try:
+            from daemon.launch_scanner import demo_fill as _df
+        except Exception:
+            import demo_fill as _df  # type: ignore
+    except Exception:
+        _df = None
+    if _df is None:
+        ctx.send(chat_id, "Failed executions unavailable: the "
+                 "demo-fill module could not be loaded.", None)
+        return
+    try:
+        report = _df.read_failed_attempts(home, limit=10)
+    except Exception:
+        report = None
+    if report is None:
+        ctx.send(chat_id, "Failed executions: none recorded (no "
+                 "demo-fill journal yet).", None)
+        return
+    if report.get("error"):
+        ctx.send(chat_id, "Failed executions: unknown (%s)."
+                 % report["error"], None)
+        return
+    lines = ["Failed demo executions (simulated fills):",
+             "Total failed attempts: %d" % (report.get("total") or 0)]
+    attempts = report.get("attempts") or []
+    if not attempts:
+        lines.append("(none recorded)")
+    for a in attempts:
+        ts = a.get("ts")
+        when = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(ts)) \
+            if isinstance(ts, (int, float)) else "unknown time"
+        fee = ""
+        if a.get("fee_lamports_lost"):
+            fee = " (fee lost, booked: %s)" % a.get("fee_booked")
+        lines.append("  %s %s %s: %s%s"
+                     % (when, a.get("side"),
+                        str(a.get("mint") or "")[:12],
+                        a.get("reason"), fee))
+    ctx.send(chat_id, "\n".join(lines), None)
+
+
+def _cmd_demo_reset(ctx, chat_id, user_id, update_id, args):
+    """Demo reset with explicit confirmation (Batch 9, item 4,
+    section 16). Two-step confirm, same flow as /config_set.
+    Refuses while the kill switch is engaged (release it first)
+    and while positions are open unless the operator confirms
+    that too with /demo_reset open. The reset archives the old
+    ledger and journal and starts a fresh simulated ledger; it
+    never deletes history and never touches the $10 starting
+    balance.
+    """
+    # Existence first, before any snapshot read: reading the
+    # snapshot would CREATE a ledger on first run, so a missing
+    # ledger file means there is nothing to reset.
+    home = os.environ.get("FOREX_AGENT_HOME") or os.path.expanduser(
+        "~/.forex-agent")
+    if not os.path.exists(os.path.join(home, "paper_account",
+                                       "ledger.json")):
+        ctx.send(chat_id, "No demo account ledger found; nothing to "
+                 "reset.", None)
+        return
+    engaged = _reset_kill_engaged()
+    if engaged is not False:
+        ctx.send(chat_id,
+                 "Reset refused: kill switch %s. Release it first, "
+                 "then reset."
+                 % ("ENGAGED" if engaged is True
+                    else "state unreadable (fail closed)"), None)
+        _audit(ctx, chat_id, user_id, update_id, "demo_reset.refused",
+               "kill switch %s" % engaged, False)
+        return
+    open_n, basis = _demo_open_positions()
+    if open_n is None:
+        ctx.send(chat_id, "Demo ledger unreadable; reset refused.",
+                 None)
+        return
+    ack_open = bool(args) and args[0].lower() == "open"
+    if open_n > 0 and not ack_open:
+        ctx.send(chat_id,
+                 "Reset refused: %d open position(s) (basis %s). A "
+                 "reset abandons them; the old ledger is archived, "
+                 "not deleted. Run /demo_reset open to confirm you "
+                 "accept abandoning them."
+                 % (open_n, _fmt_money(basis)), None)
+        _audit(ctx, chat_id, user_id, update_id, "demo_reset.refused",
+               "%d open positions" % open_n, False)
+        return
+    if open_n > 0:
+        summary = ("RESET the simulated demo ledger: archive the "
+                   "current ledger and journal, start a fresh "
+                   "simulated ledger at the configured starting "
+                   "balance. %d open position(s) (basis %s) WILL BE "
+                   "ABANDONED; their history survives only in the "
+                   "archive." % (open_n, _fmt_money(basis)))
+    else:
+        summary = ("RESET the simulated demo ledger: archive the "
+                   "current ledger and journal, start a fresh "
+                   "simulated ledger at the configured starting "
+                   "balance. No open positions.")
+    _ask_confirm(ctx, chat_id, user_id, update_id, "demo_reset",
+                 summary,
+                 {"positions_open": bool(open_n > 0),
+                  "open_count": open_n,
+                  "open_basis": basis})
+
+
+def _execute_demo_reset(payload):
+    """Run a confirmed demo reset. Returns (ok, message).
+
+    Policy is re-checked at confirm time: the kill switch must
+    still be clear, and positions that opened since the proposal
+    refuse a reset that was not confirmed with open positions.
+    Never raises.
+    """
+    try:
+        engaged = _reset_kill_engaged()
+        if engaged is not False:
+            return False, ("Reset refused: kill switch %s."
+                           % ("ENGAGED" if engaged is True
+                              else "state unreadable (fail closed)"))
+        try:
+            from daemon.launch_scanner import paper_account as _pa
+        except Exception:
+            import paper_account as _pa  # type: ignore
+        open_n, _basis = _demo_open_positions()
+        if open_n is None:
+            return False, "Reset failed: demo ledger unreadable."
+        if open_n > 0 and not (payload or {}).get("positions_open"):
+            return False, ("Reset refused: %d open position(s) "
+                           "appeared since the proposal. Run "
+                           "/demo_reset open to confirm abandoning "
+                           "them." % open_n)
+        ok, info = _pa.reset_demo_ledger(
+            reason="telegram /demo_reset")
+        if not ok:
+            return False, "Reset failed: %s" \
+                % (info.get("error") or "unknown")
+        return True, ("Demo ledger reset. Old ledger archived at %s "
+                      "(old account %s, %d open position(s), cash %s). "
+                      "Fresh simulated ledger started at %s."
+                      % (info.get("archived_dir"),
+                         str(info.get("old_account_id") or "")[:8],
+                         info.get("old_open_positions") or 0,
+                         _fmt_money(info.get("old_cash")),
+                         _fmt_money(info.get("start_balance"))))
+    except Exception as exc:
+        return False, "Reset failed: %s" % type(exc).__name__
 
 
 def _cmd_smartadd(ctx, chat_id, user_id, update_id, args):
@@ -2145,6 +2475,17 @@ def _do_confirm(ctx: HandlerContext, chat_id: Any, user_id: Any, update_id: int,
                    "no trades, limits, or mode changes until enforcement "
                    "wiring is added; activation stays owner-approved)"
                    % (payload["key"], val))
+            if payload["key"] == "trading_mode":
+                # The authoritative mode record follows the owner
+                # setting; a failed refresh never fails the save.
+                try:
+                    from daemon import mode_record as _mr
+                    _mr.refresh()
+                except Exception:
+                    pass
+        elif action == "demo_reset":
+            # Policy re-checked inside: kill switch, open positions.
+            ok, msg = _execute_demo_reset(payload)
         else:
             ok, msg = False, "unknown action"
     except Exception as exc:
@@ -2329,4 +2670,7 @@ _COMMANDS: Dict[str, Callable] = {
     "filters": _cmd_filters,
     "config": _cmd_config,
     "config_set": _cmd_config_set,
+    "providers": _cmd_providers,
+    "failures": _cmd_failures,
+    "demo_reset": _cmd_demo_reset,
 }

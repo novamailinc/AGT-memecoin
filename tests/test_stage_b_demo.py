@@ -1,0 +1,167 @@
+"""Stage B demo tests: technical-guarantee proof plus config tests.
+
+All tests are offline and deterministic: no network, no keys.
+The paper-account debit check runs in a subprocess so its
+environment (FOREX_AGENT_HOME, gate thresholds) cannot leak into
+the test process.
+"""
+import ast
+import fcntl
+import json
+import os
+import subprocess
+import sys
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STAGE_B = os.path.join(REPO_ROOT, "scripts", "stage_b")
+CONFIG_PATH = os.path.join(STAGE_B, "stage_b_config.json")
+STAGE_B_HOME = "/home/hatch/.forex-agent-stage-b"
+
+DEMO_PATH_FILES = [
+    os.path.join(REPO_ROOT, "scripts", "grad-select-trader"),
+    os.path.join(REPO_ROOT, "daemon", "launch_scanner", "grad.py"),
+    os.path.join(REPO_ROOT, "daemon", "launch_scanner", "grad_select.py"),
+    os.path.join(REPO_ROOT, "daemon", "launch_scanner", "demo_fill.py"),
+]
+# Names that may be imported from mainnet_executor on the demo path:
+# constants only. Anything else (notably MainnetExecutor) fails.
+MAINNET_CONSTANTS = {"SOL_MINT", "DEFAULT_PRIORITY_FEE_LAMPORTS"}
+
+GATE_ENV = {
+    "PAPER_ACCOUNT_GATES_ENABLED": "1",
+    "PAPER_ACCOUNT_MAX_DAILY_LOSS_USD": "3.00",
+    "PAPER_ACCOUNT_MAX_DRAWDOWN_PCT": "10",
+    "PAPER_ACCOUNT_MAX_EXPOSURE_PCT": "100",
+    "PAPER_ACCOUNT_MAX_SIMULTANEOUS": "4",
+    "PAPER_ACCOUNT_MAX_POSITIONS": "4",
+    "PAPER_ACCOUNT_MAX_TOTAL_EXPOSURE_USD": "100",
+    "PAPER_ACCOUNT_MAX_TOKEN_EXPOSURE_USD": "25",
+    "PAPER_ACCOUNT_MAX_DATA_AGE_S": "120",
+    "PAPER_ACCOUNT_MAX_PRICE_IMPACT_PCT": "5",
+}
+
+
+def _parse(path):
+    with open(path, encoding="utf-8") as fh:
+        return ast.parse(fh.read(), filename=path)
+
+
+def _imports(tree):
+    """Yield (module, name) for every import in the tree."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name, alias.asname
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                yield node.module or "", alias.name
+
+
+def test_demo_fill_uses_simulation_executor():
+    tree = _parse(os.path.join(
+        REPO_ROOT, "daemon", "launch_scanner", "demo_fill.py"))
+    imported = list(_imports(tree))
+    assert any(name == "SimulationExecutor" for _, name in imported), \
+        "demo_fill must import SimulationExecutor"
+    assert not any(name == "MainnetExecutor" for _, name in imported), \
+        "demo_fill must never import MainnetExecutor"
+
+
+def test_demo_path_mainnet_imports_are_constants_only():
+    for path in DEMO_PATH_FILES:
+        tree = _parse(path)
+        for module, name in _imports(tree):
+            assert "mainnet_executor" not in module or \
+                name in MAINNET_CONSTANTS, \
+                "%s imports %s from mainnet_executor (not a constant)" % (
+                    path, name)
+            assert name != "MainnetExecutor", \
+                "%s imports MainnetExecutor" % path
+
+
+def test_execution_seam_not_imported_by_lane_or_trader():
+    for path in DEMO_PATH_FILES:
+        tree = _parse(path)
+        for module, name in _imports(tree):
+            assert "execution_seam" not in module, \
+                "%s imports execution_seam" % path
+            assert "execution_seam" not in (name or ""), \
+                "%s imports execution_seam (%s)" % (path, name)
+
+
+def test_no_deployment_marker_under_stage_b_home():
+    marker = os.path.join(STAGE_B_HOME, "live", "deployment.json")
+    assert not os.path.exists(marker), \
+        "deployment marker present at %s; arm_live could pass" % marker
+
+
+def test_stage_b_config_matches_funding_decision():
+    with open(CONFIG_PATH, encoding="utf-8") as fh:
+        config = json.load(fh)
+    assert config["mode"] == "stage-b-demo"
+    funding = config["funding_model"]
+    assert funding["bankroll_usd"] == 100
+    assert funding["stake_usd"] == 25
+    assert funding["model"] == "lane-notional"
+    gates = config["gates_section_13"]
+    assert gates["daily_loss_max_usd"] == 3.00
+    assert gates["max_drawdown_pct"] == 10
+    assert gates["max_simultaneous_positions"] == 4
+    assert gates["max_total_exposure_usd"] == 100
+    assert config["verdict_rule"]["active"] is True
+    assert config["verdict_rule"]["sample_closes"] == 100
+    env = config["env"]
+    assert env["PAPER_ACCOUNT_GATES_ENABLED"] == "1"
+    assert env["PAPER_ACCOUNT_START"] == "100"
+    assert env["FOREX_AGENT_HOME"] == STAGE_B_HOME
+
+
+def test_paper_account_funds_25_and_refuses_125(tmp_path):
+    home = str(tmp_path / "home")
+    env = dict(os.environ)
+    env["FOREX_AGENT_HOME"] = home
+    env["PAPER_ACCOUNT_START"] = "100"
+    env.update(GATE_ENV)
+    probe = (
+        "import sys; sys.path.insert(0, %r)\n"
+        "from daemon.launch_scanner import paper_account as pa\n"
+        "assert pa.start_balance() == 100.0, pa.start_balance()\n"
+        "ok, why, pos = pa.try_debit('grad_select',\n"
+        "    'MINTTEST1111111111111111111111111111111111',\n"
+        "    25.0, 1.0, 'op-test-25')\n"
+        "assert ok, why\n"
+        "ok2, why2, pos2 = pa.try_debit('grad_select',\n"
+        "    'MINTTEST2222222222222222222222222222222222',\n"
+        "    125.0, 1.0, 'op-test-125')\n"
+        "assert not ok2, 'over-stake debit was admitted'\n"
+        "assert 'spendable cash' in why2, why2\n"
+        "import json\n"
+        "led = json.load(open(%r))\n"
+        "assert led['cash'] == 75.0, led['cash']\n"
+        "print('paper-account probe ok')\n"
+        % (REPO_ROOT,
+           os.path.join(home, "paper_account", "ledger.json"))
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe], env=env,
+        capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "paper-account probe ok" in proc.stdout
+
+
+def test_supervisor_refuses_second_instance(tmp_path):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    lock_path = run_dir / "supervisor.lock"
+    with open(lock_path, "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        env = dict(os.environ)
+        env["STAGE_B_RUN_DIR"] = str(run_dir)
+        env["STAGE_B_HOME"] = str(tmp_path / "home")
+        proc = subprocess.run(
+            [sys.executable,
+             os.path.join(STAGE_B, "stage_b_demo.py")],
+            env=env, capture_output=True, text=True, timeout=60)
+        assert proc.returncode == 2, (proc.returncode,
+                                       proc.stdout, proc.stderr)
+        assert "already running" in proc.stderr

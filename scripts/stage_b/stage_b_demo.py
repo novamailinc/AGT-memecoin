@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Stage B demo supervisor/launcher for AGT-memecoin.
+
+Supervises ONE trader only: scripts/grad-select-trader, against the
+fresh stage-b home (FOREX_AGENT_HOME, default
+/home/hatch/.forex-agent-stage-b) with PAPER_ACCOUNT_START=100.
+
+Pattern: BAL autopilot (exclusive lock, child restart with backoff
+and storm guard, heartbeat JSON). Enforces the section 13 gates
+each poll from the paper-account ledger plus DexScreener marks:
+daily realized loss worse than -$3.00 or drawdown worse than -10%
+stops the trader with NO restart and writes gate_breach.json.
+A lane killswitch halt (the 100-close pre-registered verdict)
+also stops the trader with no restart (state halted-verdict).
+A gate input that is unavailable fails closed: marks missing for
+more than 600s while positions are open stops the trader the same
+way; the report must say so, never invent a mark.
+
+Usage: python3 scripts/stage_b/stage_b_demo.py
+Env overrides (tests only): STAGE_B_RUN_DIR, STAGE_B_HOME.
+Exit codes: 0 clean shutdown, 2 supervisor already running.
+"""
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+HOME = os.environ.get("STAGE_B_HOME") or os.environ.get(
+    "FOREX_AGENT_HOME") or "/home/hatch/.forex-agent-stage-b"
+RUN_DIR = os.environ.get(
+    "STAGE_B_RUN_DIR") or os.path.join(REPO_ROOT, "run", "stage-b")
+CONFIG_PATH = os.path.join(REPO_ROOT, "scripts", "stage_b",
+                           "stage_b_config.json")
+
+TRADER = os.path.join(REPO_ROOT, "scripts", "grad-select-trader")
+LANE_LEDGER = os.path.join(HOME, "grad_select_ledger.json")
+PAPER_LEDGER = os.path.join(HOME, "paper_account", "ledger.json")
+KILLSWITCH_STATE = os.path.join(HOME, "killswitch", "state.json")
+DEPLOYMENT_MARKER = os.path.join(HOME, "live", "deployment.json")
+
+BACKOFF_LADDER = (1.0, 2.0, 5.0, 15.0, 60.0)
+STORM_MAX_STARTS = 6
+STORM_WINDOW_S = 600.0
+STORM_HOLD_S = 300.0
+HEARTBEAT_EVERY_S = 5.0
+POLL_EVERY_S = 2.0
+MARKS_FAIL_CLOSED_S = 600.0
+LOG_MAX_BYTES = 50 * 1024 * 1024
+DEXSCREENER_URL = "https://api.dexscreener.com/tokens/v1/solana/%s"
+
+
+def _load_config():
+    with open(CONFIG_PATH, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _atomic_write(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    os.replace(tmp, path)
+
+
+def _fetch_marks(mints):
+    """DexScreener marks for up to 30 mints. Returns {mint: price} or None."""
+    if not mints:
+        return {}
+    url = DEXSCREENER_URL % ",".join(sorted(mints)[:30])
+    req = urllib.request.Request(url, headers={"User-Agent": "NovaWorks/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            pairs = json.load(resp)
+    except Exception:
+        return None
+    best = {}
+    for pair in pairs or []:
+        mint = (pair.get("baseToken") or {}).get("address")
+        if mint not in mints:
+            continue
+        try:
+            price = float(pair.get("priceUsd") or 0)
+            liq = float((pair.get("liquidity") or {}).get("usd") or 0)
+        except (TypeError, ValueError):
+            continue
+        if price <= 0:
+            continue
+        if mint not in best or liq > best[mint][1]:
+            best[mint] = (price, liq)
+    return {m: v[0] for m, v in best.items()}
+
+
+def _killswitch_halted():
+    # Killswitch.is_halted fails closed on unreadable state, but
+    # the supervisor must not halt on a merely missing file at
+    # first boot (the trader materializes the lane entry). A
+    # missing file here means "no halt recorded yet".
+    state = _read_json(KILLSWITCH_STATE)
+    if not state:
+        return False
+    lane = ((state.get("lanes") or {}).get("grad_select") or {})
+    return bool(lane.get("halted"))
+
+
+def _verdict_halted():
+    ledger = _read_json(LANE_LEDGER)
+    verdict = (ledger or {}).get("verdict") or {}
+    action = str(verdict.get("action") or "")
+    return "HALT" in action
+
+
+class Supervisor:
+    def __init__(self):
+        self.config = _load_config()
+        gates = self.config["gates_section_13"]
+        self.daily_loss_limit = float(gates["daily_loss_max_usd"])
+        self.drawdown_limit_pct = float(gates["max_drawdown_pct"])
+        self.start_ts = time.time()
+        self.restarts = 0
+        self.starts = []  # timestamps of child starts (storm guard)
+        self.child = None
+        self.child_pid = None
+        self.state = "starting"
+        self.gate_status = "ok"
+        self.peak_equity = None
+        self.equity = None
+        self.day_realized_pnl = 0.0
+        self.drawdown_pct = 0.0
+        self.n_closes = 0
+        self.n_open = 0
+        self.n_entries = 0
+        self.marks_failed_since = None
+        self.breach = _read_json(os.path.join(RUN_DIR, "gate_breach.json"))
+        self.stop_requested = False
+        self._load_peak()
+
+    def _state_path(self):
+        return os.path.join(RUN_DIR, "supervisor_state.json")
+
+    def _load_peak(self):
+        st = _read_json(self._state_path())
+        if st and isinstance(st.get("peak_equity"), (int, float)):
+            self.peak_equity = float(st["peak_equity"])
+
+    def _save_peak(self):
+        _atomic_write(self._state_path(), {
+            "peak_equity": self.peak_equity,
+            "updated_ts": time.time(),
+        })
+
+    def _trader_log_path(self):
+        return os.path.join(RUN_DIR, "trader.log")
+
+    def _rotate_log_if_needed(self):
+        path = self._trader_log_path()
+        try:
+            if os.path.getsize(path) > LOG_MAX_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+
+    def _child_env(self):
+        env = dict(os.environ)
+        env["FOREX_AGENT_HOME"] = HOME
+        env["PAPER_ACCOUNT_START"] = "100"
+        env.pop("AGT_GRAD_CYCLE_ENABLED", None)
+        # Paper-account gates are MANDATORY in current code:
+        # _try_debit refuses every entry with gates off
+        # ("mandatory gates off; entry blocked fail-closed"), and
+        # the demo fill refuses when the impact cap or max data
+        # age is unset. Thresholds are the section 13 numbers.
+        env["PAPER_ACCOUNT_GATES_ENABLED"] = "1"
+        env["PAPER_ACCOUNT_MAX_DAILY_LOSS_USD"] = "3.00"
+        env["PAPER_ACCOUNT_MAX_DRAWDOWN_PCT"] = "10"
+        env["PAPER_ACCOUNT_MAX_EXPOSURE_PCT"] = "100"
+        env["PAPER_ACCOUNT_MAX_SIMULTANEOUS"] = "4"
+        env["PAPER_ACCOUNT_MAX_POSITIONS"] = "4"
+        env["PAPER_ACCOUNT_MAX_TOTAL_EXPOSURE_USD"] = "100"
+        env["PAPER_ACCOUNT_MAX_TOKEN_EXPOSURE_USD"] = "25"
+        env["PAPER_ACCOUNT_MAX_DATA_AGE_S"] = "120"
+        env["PAPER_ACCOUNT_MAX_PRICE_IMPACT_PCT"] = "5"
+        env["PYTHONPATH"] = REPO_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+        return env
+
+    def _start_child(self):
+        if os.path.exists(DEPLOYMENT_MARKER):
+            raise RuntimeError(
+                "deployment marker present at %s; refusing to start "
+                "a demo trader on a live deployment machine"
+                % DEPLOYMENT_MARKER)
+        self._rotate_log_if_needed()
+        log = open(self._trader_log_path(), "ab")
+        proc = subprocess.Popen(
+            [sys.executable, TRADER],
+            cwd=REPO_ROOT, env=self._child_env(),
+            stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)
+        log.close()
+        self.child = proc
+        self.child_pid = proc.pid
+        self.starts.append(time.time())
+        self.starts = [t for t in self.starts
+                       if time.time() - t < STORM_WINDOW_S]
+        self.state = "running"
+
+    def _stop_child(self, timeout=15):
+        if self.child is None:
+            return
+        try:
+            self.child.terminate()
+            try:
+                self.child.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.child.kill()
+                self.child.wait(timeout=10)
+        except Exception:
+            pass
+        self.child = None
+        self.child_pid = None
+
+    def _gate_numbers(self):
+        """Returns (equity, day_realized_pnl, drawdown_pct, marks_ok).
+
+        Equity is paper cash plus open positions marked via
+        DexScreener. When positions are open and marks cannot be
+        fetched, marks_ok is False and equity is None (never
+        invented). With no open positions, equity is cash exactly.
+        """
+        paper = _read_json(PAPER_LEDGER)
+        ledger = _read_json(LANE_LEDGER)
+        if paper is None:
+            # No paper account yet: the trader has not debited
+            # anything. Equity is the starting bankroll; gates pass.
+            return 100.0, 0.0, 0.0, True
+        cash = float(paper.get("cash") or 0.0)
+        self.day_realized_pnl = float(paper.get("day_realized_pnl") or 0.0)
+        positions = (ledger or {}).get("positions") or {}
+        self.n_open = len(positions)
+        closes = (ledger or {}).get("closes") or []
+        self.n_closes = len(closes)
+        self.n_entries = self.n_closes + self.n_open
+        if not positions:
+            return cash, self.day_realized_pnl, 0.0, True
+        mints = set()
+        qtys = {}
+        for mint, pos in positions.items():
+            try:
+                qty = float(pos.get("tokens") or 0)
+            except (TypeError, ValueError):
+                qty = 0.0
+            if qty > 0:
+                mints.add(mint)
+                qtys[mint] = qty
+        if not mints:
+            return cash, self.day_realized_pnl, 0.0, True
+        marks = _fetch_marks(mints)
+        if marks is None or set(marks) != mints:
+            return None, self.day_realized_pnl, 0.0, False
+        equity = cash + sum(qtys[m] * marks[m] for m in mints)
+        return equity, self.day_realized_pnl, 0.0, True
+
+    def _check_gates(self):
+        """Returns a breach reason string, or None."""
+        if _killswitch_halted() or _verdict_halted():
+            return "verdict-halt"
+        equity, day_pnl, _dd, marks_ok = self._gate_numbers()
+        if not marks_ok:
+            now = time.time()
+            if self.marks_failed_since is None:
+                self.marks_failed_since = now
+            self.gate_status = "degraded-marks"
+            if now - self.marks_failed_since > MARKS_FAIL_CLOSED_S:
+                return ("marks_unavailable: DexScreener marks missing "
+                        "for >600s with open positions; failing closed")
+            return None
+        self.marks_failed_since = None
+        self.gate_status = "ok"
+        if equity is None:
+            return None
+        self.equity = equity
+        if self.peak_equity is None or equity > self.peak_equity:
+            self.peak_equity = equity
+            self._save_peak()
+        if self.peak_equity > 0:
+            self.drawdown_pct = 100.0 * (self.peak_equity - equity) \
+                / self.peak_equity
+        else:
+            self.drawdown_pct = 0.0
+        if day_pnl < -self.daily_loss_limit:
+            return ("daily-loss: day realized pnl $%.2f worse than "
+                    "limit -$%.2f" % (day_pnl, self.daily_loss_limit))
+        if self.drawdown_pct > self.drawdown_limit_pct:
+            return ("drawdown: %.2f%% worse than limit %.2f%% "
+                    "(peak $%.2f, equity $%.2f)"
+                    % (self.drawdown_pct, self.drawdown_limit_pct,
+                       self.peak_equity, equity))
+        return None
+
+    def _write_heartbeat(self):
+        hb = {
+            "ts": time.time(),
+            "supervisor_pid": os.getpid(),
+            "trader_pid": self.child_pid,
+            "trader_state": self.state,
+            "restarts": self.restarts,
+            "uptime_s": round(time.time() - self.start_ts, 1),
+            "entries": self.n_entries,
+            "closes": self.n_closes,
+            "open_positions": self.n_open,
+            "cash": None,
+            "equity": self.equity,
+            "day_realized_pnl": self.day_realized_pnl,
+            "drawdown_pct": round(self.drawdown_pct, 2),
+            "gate_status": self.gate_status,
+            "home": HOME,
+        }
+        paper = _read_json(PAPER_LEDGER)
+        if paper is not None:
+            hb["cash"] = float(paper.get("cash") or 0.0)
+        _atomic_write(os.path.join(RUN_DIR, "heartbeat.json"), hb)
+        return hb
+
+    def _write_breach(self, reason):
+        record = {
+            "ts": time.time(),
+            "reason": reason,
+            "day_realized_pnl": self.day_realized_pnl,
+            "drawdown_pct": round(self.drawdown_pct, 2),
+            "equity": self.equity,
+            "peak_equity": self.peak_equity,
+            "closes": self.n_closes,
+            "open_positions": self.n_open,
+        }
+        _atomic_write(os.path.join(RUN_DIR, "gate_breach.json"), record)
+        self.breach = record
+
+    def _backoff(self):
+        idx = min(self.restarts, len(BACKOFF_LADDER) - 1)
+        return BACKOFF_LADDER[idx]
+
+    def run(self):
+        if self.breach is not None:
+            self.state = "paused-gate"
+            self.gate_status = "breach:" + str(
+                self.breach.get("reason", "unknown"))
+        elif _killswitch_halted() or _verdict_halted():
+            self.state = "halted-verdict"
+        else:
+            self._start_child()
+        last_hb = 0.0
+        while not self.stop_requested:
+            now = time.time()
+            if self.state == "running" and self.child is not None:
+                ret = self.child.poll()
+                if ret is not None:
+                    self.child = None
+                    self.child_pid = None
+                    self.restarts += 1
+                    self.state = "restarting"
+                    recent = [t for t in self.starts
+                              if now - t < STORM_WINDOW_S]
+                    if len(recent) >= STORM_MAX_STARTS:
+                        self.state = "storm-hold"
+                        self._write_heartbeat()
+                        time.sleep(STORM_HOLD_S)
+                        self.starts = []
+                        self.state = "restarting"
+                    else:
+                        time.sleep(self._backoff())
+                    if not self.stop_requested:
+                        self._start_child()
+            breach = None
+            if self.state in ("running", "restarting", "storm-hold"):
+                breach = self._check_gates()
+            if breach is not None:
+                if breach == "verdict-halt":
+                    self._stop_child()
+                    self.state = "halted-verdict"
+                    self.gate_status = "halted-verdict"
+                else:
+                    self._stop_child()
+                    self._write_breach(breach)
+                    self.state = "paused-gate"
+                    self.gate_status = "breach:" + breach
+                self._write_heartbeat()
+            if now - last_hb >= HEARTBEAT_EVERY_S:
+                self._write_heartbeat()
+                last_hb = now
+            time.sleep(POLL_EVERY_S)
+        self._stop_child()
+        self._write_heartbeat()
+        return 0
+
+
+def main():
+    os.makedirs(RUN_DIR, exist_ok=True)
+    lock_path = os.path.join(RUN_DIR, "supervisor.lock")
+    lock_fh = open(lock_path, "a+")
+    try:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("stage-b supervisor already running (lock held)", file=sys.stderr)
+        return 2
+    sup = Supervisor()
+
+    def _sig(_signum, _frame):
+        sup.stop_requested = True
+
+    signal.signal(signal.SIGTERM, _sig)
+    signal.signal(signal.SIGINT, _sig)
+    try:
+        return sup.run()
+    finally:
+        try:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        lock_fh.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

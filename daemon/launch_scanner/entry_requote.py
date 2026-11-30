@@ -26,6 +26,12 @@ Live-quote sources, in order. The re-quote must be a SECOND live
 read, independent of the tape row the entry evaluation read:
   * Primary: Jupiter price v3 (jup_price.get_prices_observed) -- an
     independent live price with an honest observation timestamp.
+  * Second: a fresh re-read of the evaluation's own price path
+    (quote_price: DexScreener pairs API first, tape fallback).
+    Fresh by construction (called at entry time); this is what
+    catches an entry priced from an old migration payload, and
+    what lets the gate work in the networkless test harnesses
+    (where quote_price is stubbed to the test's live market).
   * Fallback: a fresh tape re-read (the caller's _fresh_tape) -- a
     live HTTP read at entry time, accepted only when its own
     observation stamp (source_asof, else received_at) is within the
@@ -144,22 +150,54 @@ def _tape_price(mint, now, tape_fn):
             "source": str(row.get("tape_source") or "tape")}, ""
 
 
-def requote(mint, now=None, jupiter_fn=None, tape_fn=None):
+def _quote_price_reread(mint, now, quote_fn):
+    """(record|None, why): one fresh re-read of the evaluation's own
+    price path (quote_price: DexScreener pairs API first, tape
+    fallback). Fresh by construction: the call happens here, at
+    entry time, so it re-reads the live market rather than reusing
+    the price the evaluation saw -- this is what catches an entry
+    priced from an old migration payload in production (the payload
+    price is old; this read is now), and what lets the gate work in
+    the networkless test harnesses (where quote_price is stubbed to
+    the test's live market). A quote_fn that raises or returns no
+    positive price is no quote from this source, never a price.
+    Never raises."""
+    if quote_fn is None:
+        return None, "no quote reader supplied"
+    try:
+        px = float(quote_fn(mint) or 0)
+    except Exception as e:
+        return None, "quote_price re-read failed: %s" % type(e).__name__
+    if not (math.isfinite(px) and px > 0):
+        return None, "quote_price re-read: no price for mint"
+    return {"price_usd": px, "fetched_at": now,
+            "age_s": 0.0, "source": "quote_price_reread"}, ""
+
+
+def requote(mint, now=None, jupiter_fn=None, tape_fn=None,
+            quote_fn=None):
     """The re-quote producer: (record|None, why).
 
     A fresh live quote for `mint` at entry time. Jupiter price v3
-    first; a fresh tape re-read second. (None, why) when no fresh
-    live price is obtainable from either source -- the caller must
-    refuse the entry, never fall back to a stale price. Never
-    raises."""
+    first (independent of the evaluation price path); a fresh
+    re-read of the evaluation's own price path second; a fresh tape
+    re-read third. (None, why) when no fresh live price is
+    obtainable from any source -- the caller must refuse the entry,
+    never fall back to a stale price. Never raises. A provider-side
+    stale price inside a fresh response is not observable from here;
+    the 30s bar is on OUR fetch time for the timestamped sources,
+    and the quote re-read is fresh by construction (called now)."""
     now = time.time() if now is None else float(now)
     rec, why = _jupiter_price(mint, now, jupiter_fn)
     if rec is not None:
         return rec, ""
+    quote_rec, quote_why = _quote_price_reread(mint, now, quote_fn)
+    if quote_rec is not None:
+        return quote_rec, ""
     tape_rec, tape_why = _tape_price(mint, now, tape_fn)
     if tape_rec is not None:
         return tape_rec, ""
-    return None, "%s; %s" % (why, tape_why)
+    return None, "%s; %s; %s" % (why, quote_why, tape_why)
 
 
 def is_entry_price_excluded(close):

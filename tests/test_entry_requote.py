@@ -69,6 +69,34 @@ def _tape_none(mint):
     return None
 
 
+def test_requote_accepts_fresh_quote_reread():
+    """A fresh quote_price re-read is a live quote (second source):
+    Jupiter down, tape unpriced, quote_fn returns a price."""
+    rec, why = ER.requote(
+        "MINT1", now=NOW,
+        jupiter_fn=lambda m: (_ for _ in ()).throw(
+            RuntimeError("no network")),
+        tape_fn=lambda m: None,
+        quote_fn=lambda m: 0.00007)
+    assert rec is not None and rec["price_usd"] == 0.00007
+    assert rec["source"] == "quote_price_reread"
+    assert rec["age_s"] == 0.0
+
+
+def test_requote_quote_fn_failure_falls_through_to_tape():
+    """A raising quote_fn is no quote from that source, never a
+    price: the tape still serves."""
+    rec, why = ER.requote(
+        "MINT1", now=NOW,
+        jupiter_fn=lambda m: (_ for _ in ()).throw(
+            RuntimeError("no network")),
+        tape_fn=_tape_fresh,
+        quote_fn=lambda m: (_ for _ in ()).throw(
+            RuntimeError("quote down")))
+    assert rec is not None and rec["price_usd"] == PRICE
+    assert rec["source"] == "dexscreener"  # the tape row's own source
+
+
 def test_requote_accepts_fresh_jupiter_price():
     rec, why = ER.requote("MINT1", now=NOW, jupiter_fn=_jup_ok,
                           tape_fn=_tape_fresh)

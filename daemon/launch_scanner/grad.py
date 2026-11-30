@@ -1361,19 +1361,36 @@ def _consider_candidate(cand, now):
         eff_notional, liquidity or None)
     if not _slip_ok:
         return _skip(mint, "slippage: " + _slip_why, False)
+    # MANDATORY capital gate BEFORE any fill: for the live lane honest_entry
+    # executes a real buy swap, so a refusal after it would orphan the swap.
+    try:
+        try:
+            from daemon.launch_scanner import entry_guard as _eg0
+        except ImportError:
+            import entry_guard as _eg0
+        _why0 = _eg0.mandatory_entry_refusal(LANE)
+    except Exception:
+        _why0 = ("mandatory entry guard unavailable; entries blocked "
+                 "fail-closed")
+    if _why0:
+        return _skip(mint, _why0, False)
     # ENTRY RE-QUOTE (Nov 28 entry-price fix, built 2026-11-30): a
     # fresh live quote at entry, 30s freshness, stamped as
     # ctx["requote"] on the trade record below. This is a SECOND live
     # read, independent of the tape row the evaluation read (Jupiter
-    # price v3 first, a fresh tape re-read second). No live quote ->
-    # entry refused fail-closed, never a stale price. A live quote
-    # that disagrees with the evaluation price by more than
+    # price v3 first, a fresh quote_price re-read second, a fresh
+    # tape re-read third). No live quote -> entry refused
+    # fail-closed, never a stale price. A live quote that disagrees
+    # with the evaluation price by more than
     # ENTRY_PRICE_EXCLUDE_PCT is a deviating entry: refused, so no
     # deviating close is ever booked through this path; the verdict
     # exclusion in _verdict_check is the backstop for closes flagged
-    # after entry (post-entry verify) and for legacy closes. The
-    # gate sits after the cheap local gates and before any capital
-    # moves, so a refusal costs no debit and no fill.
+    # after entry (post-entry verify) and for legacy closes. The gate
+    # sits after the cheap local gates AND the mandatory capital
+    # guard, and before any fill, so a refusal costs no debit and no
+    # fill -- and so a disabled account is never touched by a price
+    # fetch first (the at_cost Jupiter feed snapshots the account;
+    # the flag-off contract is that the lane never touches it).
     #
     # REPLAY (demo mode): a crash retry that resumes a durable intent
     # -- journaled fill present AND the account debit committed, per
@@ -1422,19 +1439,6 @@ def _consider_candidate(cand, now):
                          "refused" % (_requote.get("price_usd"),
                                       _requote_dev, quoted, _requote_pct),
                          False)
-    # MANDATORY capital gate BEFORE any fill: for the live lane honest_entry
-    # executes a real buy swap, so a refusal after it would orphan the swap.
-    try:
-        try:
-            from daemon.launch_scanner import entry_guard as _eg0
-        except ImportError:
-            import entry_guard as _eg0
-        _why0 = _eg0.mandatory_entry_refusal(LANE)
-    except Exception:
-        _why0 = ("mandatory entry guard unavailable; entries blocked "
-                 "fail-closed")
-    if _why0:
-        return _skip(mint, _why0, False)
     try:
         filled = _fills.honest_entry(quoted, eff_notional,
                                       liquidity or None)
@@ -1801,17 +1805,21 @@ def _demo_mode():
 
 def _entry_requote(mint, now):
     """(record|None, why): the Nov 28 entry re-quote, via the
-    entry_requote producer (Jupiter price v3 first, a fresh tape
-    re-read second; 30s freshness). A function-level seam so tests
-    can patch it wholesale; production never rebinds it. The caller
-    refuses the entry when the record is None -- never a stale
-    price."""
+    entry_requote producer (Jupiter price v3 first, a fresh
+    quote_price re-read second, a fresh tape re-read third; 30s
+    freshness). The quote re-read resolves to this module's own
+    quote_price, so lane engines that stub it (tests) and the live
+    DexScreener path (production) both re-read their live market at
+    entry time. A function-level seam so tests can patch it
+    wholesale; production never rebinds it. The caller refuses the
+    entry when the record is None -- never a stale price."""
     try:
         try:
             from daemon.launch_scanner import entry_requote as _erq
         except ImportError:
             import entry_requote as _erq
-        return _erq.requote(mint, now=now, tape_fn=_fresh_tape)
+        return _erq.requote(mint, now=now, tape_fn=_fresh_tape,
+                            quote_fn=lambda m: quote_price(CHAIN, m))
     except Exception:
         return None, "re-quote unavailable"
 

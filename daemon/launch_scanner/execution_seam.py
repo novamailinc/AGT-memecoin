@@ -29,6 +29,18 @@ DRY RUN ONLY, BY CONSTRUCTION:
     holds no key reference and calls no signing function.
   * Every attempt, planned or refused, is journaled (JSONL) with
     every gate outcome. A journal write failure refuses the attempt.
+  * Retry planning (Phase 3 Wave 2 Batch 10, section 18 item 3):
+    plan_retry() plans a retry of a prior plan ONLY after a
+    reconcile verdict is supplied, using the retry after reconcile
+    policy (broker/memecoin/execution/retry_policy.py). A timeout
+    alone never plans a retry; a settled or failed send never
+    retries; an unlanded or unknown after expiry send retries
+    once, with the same idempotency key recorded in the plan, so
+    a retried send can never double spend. plan_retry() plans
+    only: it never calls the executor send path, never signs,
+    and the retry budget is consumed at plan time, which is the
+    conservative direction (a planned but never sent retry still
+    spends the budget).
 
 What this module is not: it is not a trading lane, it does not
 decide anything on its own (only QUALIFIED fusion decisions pass
@@ -57,6 +69,7 @@ import time
 
 from broker.memecoin.execution.mainnet_executor import (
     MainnetExecutor, SOL_MINT)
+from broker.memecoin.execution import retry_policy as _retry_policy
 
 logger = logging.getLogger(
     "forex_agent.daemon.launch_scanner.execution_seam")
@@ -146,7 +159,9 @@ class DryRunSeam:
                  entry_refusal=None,
                  trade_size_fn=None,
                  impact_cap_fn=None,
-                 journal_path=None):
+                 journal_path=None,
+                 retry_policy=None,
+                 idempotency_store=None):
         if not isinstance(executor, MainnetExecutor):
             raise SeamRefused(
                 "seam binds only to a MainnetExecutor, got %s"
@@ -189,6 +204,24 @@ class DryRunSeam:
         else:
             self._journal_path = os.path.join(
                 self._home, JOURNAL_DIRNAME, JOURNAL_FILENAME)
+        # Retry after reconcile (Batch 10, section 18 item 3).
+        # The store is durable JSON under the seam journal dir;
+        # constructing it writes nothing, it only reads an
+        # existing record. An injected policy/store is a test
+        # fixture, never a production bypass: the policy logic
+        # is identical either way.
+        if idempotency_store is not None:
+            self._idempotency_store = idempotency_store
+        else:
+            self._idempotency_store = (
+                _retry_policy.IdempotencyStore(os.path.join(
+                    self._home, JOURNAL_DIRNAME,
+                    "idempotency.json")))
+        if retry_policy is not None:
+            self._retry_policy = retry_policy
+        else:
+            self._retry_policy = _retry_policy.RetryPolicy(
+                self._idempotency_store)
 
     # -- public ------------------------------------------------------
     def request_live_activation(self, reason=None):
@@ -378,6 +411,7 @@ class DryRunSeam:
             "mode": "dry_run",
             "executed": False,
             "signature": None,
+            "idempotency_key": "seam:%s" % decision_id,
             "decision_id": decision_id,
             "mint": mint,
             "lane": SEAM_LANE,
@@ -425,6 +459,137 @@ class DryRunSeam:
             "lane": SEAM_LANE,
             "gates": gates,
             "plan": plan,
+            "refusal": None,
+            "mode": "dry_run",
+            "executed": False,
+            "journal_path": self._journal_path,
+        }
+        if not self._journal(result, now):
+            return {
+                "outcome": "refused",
+                "decision_id": decision_id,
+                "mint": mint,
+                "lane": SEAM_LANE,
+                "gates": gates,
+                "plan": None,
+                "refusal": "seam journal unavailable; entries "
+                           "blocked fail closed",
+                "mode": "dry_run",
+                "executed": False,
+                "journal_path": self._journal_path,
+            }
+        return result
+
+    # -- retry planning (Batch 10, section 18 item 3) --------------
+    def plan_retry(self, prior, reconcile_verdict=None, *,
+                   signature=None, idempotency_key=None,
+                   blockhash_expired=False, now=None):
+        """Plan a retry of a prior seam plan, after reconcile.
+
+        prior is a plan() result dict or a plan dict. The retry
+        is planned ONLY from a reconcile verdict: settled and
+        failed never retry, unlanded retries once, unknown
+        retries only after blockhash expiry, and a missing
+        verdict (a timeout with no reconcile) never retries.
+        The retry reuses the prior plan idempotency key, and the
+        planned retry consumes the retry budget in the durable
+        store at plan time. Returns the same result shape as
+        plan(): {"outcome": "planned" | "refused", ...}, journaled.
+        It never calls the executor, never signs, never sends.
+        """
+        now = time.time() if now is None else now
+        gates = []
+        prior_plan = None
+        decision_id = None
+        mint = None
+        if isinstance(prior, dict):
+            if isinstance(prior.get("plan"), dict):
+                prior_plan = prior["plan"]
+                decision_id = prior.get("decision_id")
+                mint = prior.get("mint")
+            elif prior.get("decision_id") and prior.get("mint"):
+                prior_plan = prior
+                decision_id = prior.get("decision_id")
+                mint = prior.get("mint")
+
+        def _refuse(reason):
+            result = {
+                "outcome": "refused",
+                "decision_id": decision_id,
+                "mint": mint,
+                "lane": SEAM_LANE,
+                "gates": gates,
+                "plan": None,
+                "refusal": reason,
+                "mode": "dry_run",
+                "executed": False,
+                "journal_path": self._journal_path,
+            }
+            self._journal(result, now)
+            return result
+
+        if prior_plan is None:
+            gates.append({"gate": "prior_plan", "passed": False,
+                          "reason": "no prior seam plan to retry"})
+            return _refuse("no prior seam plan to retry from; a "
+                           "retry needs a planned send first")
+        gates.append({"gate": "prior_plan", "passed": True,
+                      "reason": None})
+        key = idempotency_key
+        if key is None:
+            key = prior_plan.get("idempotency_key")
+        if key is None and decision_id:
+            key = "seam:%s" % decision_id
+        decision = self._retry_policy.decide(
+            ({"verdict": reconcile_verdict,
+              "blockhash_expired": bool(blockhash_expired)}
+             if reconcile_verdict is not None else None),
+            idempotency_key=key,
+            timeout_only=(reconcile_verdict is None))
+        if not decision.get("retry"):
+            gates.append({"gate": "retry_policy", "passed": False,
+                          "reason": decision.get("reason")})
+            return _refuse(decision.get("reason"))
+        gates.append({"gate": "retry_policy", "passed": True,
+                      "reason": decision.get("reason")})
+        try:
+            self._idempotency_store.record_send(
+                key, signature=signature,
+                input_mint=prior_plan.get("input_mint"),
+                output_mint=prior_plan.get("output_mint"),
+                amount=prior_plan.get("amount_lamports"),
+                decision_id=decision_id)
+            self._idempotency_store.record_attempt(key)
+        except Exception as exc:
+            gates.append({"gate": "idempotency_record",
+                          "passed": False,
+                          "reason": "idempotency record failed "
+                          "(%s)" % type(exc).__name__})
+            return _refuse("idempotency record unavailable; a "
+                           "retry without a durable record of the "
+                           "first send is refused")
+        retry_plan = dict(prior_plan)
+        retry_plan["idempotency_key"] = key
+        retry_plan["retry"] = {
+            "attempt": decision.get("attempt"),
+            "prior_attempts": decision.get("prior_attempts"),
+            "reconcile_verdict": reconcile_verdict,
+            "blockhash_expired": bool(blockhash_expired),
+            "idempotency_key": key,
+            "would_call": prior_plan.get("would_call"),
+            "note": "planned only, never sent: a retry of the "
+                    "prior planned send with the same idempotency "
+                    "key, so it cannot double spend; the sign and "
+                    "send steps stay behind the owner gated live "
+                    "path",
+        }
+        result = {
+            "outcome": "planned",
+            "decision_id": decision_id,
+            "mint": mint,
+            "lane": SEAM_LANE,
+            "gates": gates,
+            "plan": retry_plan,
             "refusal": None,
             "mode": "dry_run",
             "executed": False,

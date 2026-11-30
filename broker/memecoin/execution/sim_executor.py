@@ -234,13 +234,18 @@ class SimulationExecutor:
         """The next swap's confirmation times out: UNKNOWN semantics —
         signature attached, never counted as a clean failure. `landed`
         selects the hidden chain truth: "unlanded" (nothing happened,
-        no fee), "settled" (the swap actually filled), or "failed"
-        (landed but reverted: fee lost, no fill). The caller cannot
-        observe which; only reconcile() reveals it."""
-        if landed not in ("unlanded", "settled", "failed"):
+        no fee), "settled" (the swap actually filled), "failed"
+        (landed but reverted: fee lost, no fill), or "expired" (the
+        blockhash expired before landing: provably unlanded, and the
+        only outage whose next action is a retry with a fresh
+        blockhash). The caller cannot observe which; only reconcile()
+        reveals it. An expired outage raises confirm_timeout with
+        detail blockhash_expired True, so the classifier can tell it
+        apart from a plain unconfirmed send."""
+        if landed not in ("unlanded", "settled", "failed", "expired"):
             raise BrokerError(BROKER_UNAVAILABLE,
                               "outage landing must be "
-                              "unlanded|settled|failed")
+                              "unlanded|settled|failed|expired")
         self._outage_next = True
         self._outage_mode = landed
 
@@ -448,6 +453,24 @@ class SimulationExecutor:
                         "latency_move_pct": move * 100.0,
                         "fee_lamports": total_fee,
                         "priority_fee_lamports": fee})
+        if outage and outage_mode == "expired":
+            # Blockhash expired before landing: provably unlanded,
+            # and the only outage whose next action is a retry
+            # (fresh blockhash, same idempotency key). The caller
+            # sees only confirm_timeout; reconcile() reveals the
+            # expiry, and the detail flag lets the classifier tell
+            # it apart from a plain unconfirmed send.
+            self._chain_record(sig, {
+                "status": "expired", "input_mint": input_mint,
+                "output_mint": output_mint, "amount": int(amount),
+                "fee_lamports": 0})
+            raise BrokerError(
+                BROKER_UNAVAILABLE,
+                "simulated swap unconfirmed (UNKNOWN, not failed) — "
+                "reconcile from balances before retrying",
+                detail={"reason": "confirm_timeout",
+                        "signature": sig,
+                        "blockhash_expired": True})
         if outage and outage_mode == "unlanded":
             self._chain_record(sig, {
                 "status": "unlanded", "input_mint": input_mint,

@@ -36,21 +36,24 @@ and sends via Jito bundles instead of rpc.send_transaction. Default
 (one post-fix close, Helius quota spent, zero new entries); this
 build is on the user's direct order, not because a gate passed.
 
-Compute-unit sizing (Phase 2 item 5): after the simulation that
-already runs in execute_swap, the sim's unitsConsumed feeds
-sized_compute_units() — simulate-then-pad (max(estimate + 100k,
-estimate * 1.2), else the 200k default) — and the sized value is
-recorded on the result ("compute_units", "compute_units_source",
-"units_consumed"). It is recorded, NOT applied: Jupiter builds the
-swap transaction today, so the executor cannot inject a
-setComputeUnitLimit instruction into the already-built (and then
-signed) tx. The plug-in point for applying it is a future step
-that builds the tx locally: build unsigned -> simulate ->
-sized_compute_units() -> setComputeUnitLimit(compute_units) ->
-sign -> send. A missing or unparseable unitsConsumed falls back
-to the default and never fails a trade; a simulation that itself
-errors still fails the trade exactly as before (that is the
-pre-existing on-chain-error safety behavior, unchanged).
+Compute-unit sizing (Phase 2 item 5, applied in Phase 3 Wave 2
+Batch 10): after the simulation that already runs in execute_swap,
+the sim's unitsConsumed feeds sized_compute_units() — simulate-then-pad
+(max(estimate + 100k, estimate * 1.2), else the 200k default) — and the
+sized value is recorded on the result ("compute_units",
+"compute_units_source", "units_consumed"). It is recorded, NOT applied
+on the Jupiter path: Jupiter builds the swap transaction today, so the
+executor cannot inject a setComputeUnitLimit instruction into the
+already-built (and then signed) tx. The plug-in point for applying it
+is implemented in broker/memecoin/execution/swap_builder.py
+(plan_local_swap / build_sized_swap_tx): build unsigned -> simulate
+(sigVerify False) -> sized_compute_units() -> setComputeUnitLimit
+(compute_units) -> sign -> send, exercised dry-run only against a
+simulated RPC; the sign and send steps stay behind the Batch 3 seam
+dry-run guard. A missing or unparseable unitsConsumed falls back to
+the default and never fails a trade; a simulation that itself errors
+still fails the trade exactly as before (that is the pre-existing
+on-chain-error safety behavior, unchanged).
 """
 
 import json

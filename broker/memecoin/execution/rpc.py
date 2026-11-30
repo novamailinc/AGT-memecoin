@@ -578,13 +578,20 @@ class MainnetRPC:
                                  "preflightCommitment": "confirmed"}])
         return str(res)  # base58 signature
 
-    def simulate_transaction(self, b64_tx: str) -> Dict[str, Any]:
+    def simulate_transaction(self, b64_tx: str,
+                             sig_verify: bool = True) -> Dict[str, Any]:
         """Simulate a transaction WITHOUT sending it. Returns the
-        simulation result dict (contains 'err' on failure)."""
+        simulation result dict (contains 'err' on failure).
+
+        sig_verify False simulates an UNSIGNED transaction (the
+        local swap builder step: build unsigned, then simulate,
+        then size, then sign). The default True keeps the existing
+        behaviour for the executor, which simulates after signing.
+        """
         return self.call("simulateTransaction",
                          [b64_tx, {"encoding": "base64",
                                   "commitment": "confirmed",
-                                  "sigVerify": True}])
+                                  "sigVerify": bool(sig_verify)}])
 
     def get_signature_statuses(self, signatures: List[str]) -> List[Any]:
         res = self.call("getSignatureStatuses",

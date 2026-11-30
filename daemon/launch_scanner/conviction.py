@@ -102,6 +102,19 @@ def _liquidity(values):
     return None
 
 
+def error_record():
+    """The fail-closed conviction record for a scoring failure.
+
+    One shared shape, used both by gate() when score_candidate()
+    raises and by callers (grad_select.evaluate_candidate) when
+    the gate call itself raises: the entry is refused with reason
+    "conviction_block" and the failure is named in reasons, so a
+    scoring error can never read as a scored verdict. Never
+    raises."""
+    return {"score": _BLOCK, "tier": "BLOCK",
+            "components": {}, "reasons": ["conviction_error"]}
+
+
 def score_candidate(values):
     """Score one candidate's measured values.
 
@@ -240,9 +253,7 @@ def gate(values):
         conv = score_candidate(values)
     except Exception:
         return {"verdict": "reject", "reason": "conviction_block",
-                "conviction": {"score": _BLOCK, "tier": "BLOCK",
-                               "components": {}, "reasons": [
-                                   "conviction_error"]}}
+                "conviction": error_record()}
     tier = conv["tier"]
     if tier == "BLOCK":
         return {"verdict": "reject", "reason": "conviction_block",

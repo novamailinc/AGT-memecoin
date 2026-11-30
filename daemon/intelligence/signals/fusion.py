@@ -147,6 +147,17 @@ SIGNAL_MAPPING = {
     # excluded by rule 4, never translated into a pass.
     "event_graduation": "Phase 8 LogicalEvent token_graduated",
     "event_momentum": "Phase 8 LogicalEvent token_trade (verified)",
+    # Wallet history (Phase 3 Wave 2 Batch 11, item 3):
+    # wallet_history.wallet_history() over the funding-cluster
+    # + deployer registries, translated by
+    # wallet_history.observation_for_fusion(). SHADOW ONLY: it
+    # arrives as outcome "flag" (observed wallet facts: advisory,
+    # never a qualifying positive) or "unknown" (insufficient
+    # evidence), with verification "unverified", so it can never
+    # qualify a token. Promoting it to pass/fail evidence needs
+    # comparison evidence first, in a later batch.
+    "wallet_history": "daemon/launch_scanner/wallet_history.py "
+                      "wallet_history() + observation_for_fusion()",
 }
 
 DECISION_BLOCK = "BLOCK"
@@ -186,6 +197,10 @@ DEFAULT_WEIGHTS = {
     "event_momentum": 1.0,
     "event_token_liquidity_add": 1.0,
     "event_token_liquidity_remove": 1.0,
+    # Wallet history arrives as flag/unknown only (shadow), so
+    # its weight never scores today; the entry documents the
+    # signal name for the batch that promotes it.
+    "wallet_history": 1.0,
 }
 
 # Decision precedence, strongest first. A cap is applied by taking

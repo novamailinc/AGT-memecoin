@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Bear-score calibration measurement (Phase 3 Wave 2 Batch 11,
+item 5).
+
+Backfills the durable calibration journal
+(<home>/bear_calibration.jsonl) from each lane's stored closes
+and prints the measured calibration: per-band observed win rate
+against the predicted win rate (the bear score's own scale
+semantics: implied win probability 1 - score/100), plus the
+overall Brier score and a verdict (insufficient_data /
+calibrated / miscalibrated).
+
+This script MEASURES. It never enables a gate:
+BEAR_GATE_THRESHOLD stays None, and a "calibrated" verdict here
+is a measurement result, not a gate authorization — the gate
+additionally needs a forward test on new closes (the
+bear-calibrate point-in-time rule: closes at or after the
+forward window start in <home>/ab_forward.json are excluded
+from the journal backfill).
+
+Usage: scripts/bear-calibration-measure [--lane grad_select]
+       [--home DIR] [--no-record]
+Paper only. No network. Reads ledgers, appends to the journal
+(unless --no-record), prints only.
+"""
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "..", "daemon", "launch_scanner"))
+
+import bear_calibration as BC
+import lessons as L
+import point_in_time as PIT
+
+HOME = (os.environ.get("FOREX_AGENT_HOME") or os.path.expanduser("~/.forex-agent"))
+
+
+def _load_closes(lane, home):
+    try:
+        path = os.path.join(home, L.LEDGER_FILES.get(lane, ""))
+        with open(path) as f:
+            d = json.load(f)
+        return [c for c in (d.get("closes") or [])
+                if isinstance(c, dict) and c.get("mint")]
+    except Exception:
+        return []
+
+
+def print_measurement(res):
+    lane = res.get("lane") or "all lanes"
+    print("=== %s: %d evaluations, verdict %s ==="
+          % (lane, res["evaluations"], res["verdict"]))
+    print("  journal: %s" % res.get("journal"))
+    wr = res.get("win_rate")
+    print("  overall: %d wins / %d evals (%.1f%%), Brier %.4f"
+          % (res["wins"], res["evaluations"],
+             (100.0 * wr) if wr is not None else 0.0,
+             res["brier"] if res["brier"] is not None else -1.0))
+    mae = res.get("mean_abs_band_error")
+    print("  mean |observed - predicted| win rate across bands: %s"
+          % ("%.4f" % mae if mae is not None else "n/a"))
+    print("  -- per band: n / wins / observed win rate / "
+          "predicted / |error| --")
+    for label, b in (res.get("bands") or {}).items():
+        wr = b["win_rate"]
+        err = b["abs_error"]
+        print("  %-8s %5d evals  %4d wins  %6.1f%%  pred %5.1f%%  "
+              "err %s" % (
+                  label, b["n"], b["wins"],
+                  (100.0 * wr) if wr is not None else 0.0,
+                  100.0 * b["predicted_win_rate"],
+                  ("%.4f" % err) if err is not None else "n/a"))
+    print("  gate: OFF (BEAR_GATE_THRESHOLD is None). A "
+          "\"calibrated\" verdict is a measurement, not a gate "
+          "authorization; the gate additionally needs a forward "
+          "test on new closes.")
+    print()
+
+
+def main(argv=None):
+    argv = list(argv or sys.argv[1:])
+    home = HOME
+    lanes = list(L.LANES)
+    record = True
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--home" and i + 1 < len(argv):
+            home = argv[i + 1]
+            i += 2
+        elif a == "--lane" and i + 1 < len(argv):
+            lanes = [argv[i + 1]]
+            i += 2
+        elif a == "--no-record":
+            record = False
+            i += 1
+        else:
+            i += 1
+    print("Bear-score calibration measurement (journal-backed; "
+          "gate stays OFF)")
+    print("Home: %s" % home)
+    print()
+    forward_start = PIT.load_forward_start(home)
+    if forward_start is not None:
+        print("Forward window starts %s; closes at or after it "
+              "are excluded from the backfill"
+              % PIT.fmt_ts(forward_start))
+    else:
+        print("Forward window: none recorded (no ab_forward.json) "
+              "- no exclusion applied")
+    print()
+    for lane in lanes:
+        closes = _load_closes(lane, home)
+        if record:
+            res = BC.record_from_closes(
+                home, lane, closes,
+                forward_start_ts=forward_start)
+            print("%s: %d stored closes -> %d recorded, %d "
+                  "already journaled, %d excluded as forward-window"
+                  % (lane, len(closes), res["recorded"],
+                     res["skipped_duplicate"],
+                     res["excluded_forward"]))
+        else:
+            print("%s: %d stored closes (--no-record: journal "
+                  "untouched)" % (lane, len(closes)))
+        print_measurement(BC.measure(home, lane=lane))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

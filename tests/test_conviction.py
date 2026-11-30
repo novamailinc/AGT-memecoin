@@ -249,8 +249,9 @@ try:
           res["verdict"] == "pass")
     # A pass keeps the filter's reason ("") — the conviction tier
     # is journaled in values, not in the reason field (the
-    # fail-soft contract in tests/test_bear_score.py depends on
-    # the pass shape staying byte-identical).
+    # pass-shape contract in tests/test_bear_score.py depends on
+    # the pass shape staying byte-identical: a raising bear
+    # scorer leaves a pass byte-identical).
     check("integration: STRONG pass keeps reason ''",
           res["reason"] == "")
     check("integration: STRONG conviction tier journaled",
@@ -272,6 +273,51 @@ try:
           res["verdict"] == "reject")
     check("integration: SKIP reason is conviction_skip",
           res["reason"] == "conviction_skip")
+
+    GS._evaluate = _fake_pass(dict(BLOCK_AGE))
+    res = GS.evaluate_candidate(eng, cand, time.time(),
+                                lane="grad_select")
+    check("integration: BLOCK filter-pass returns reject",
+          res["verdict"] == "reject")
+    check("integration: BLOCK reason is conviction_block",
+          res["reason"] == "conviction_block")
+    check("integration: BLOCK conviction tier journaled",
+          (res.get("values") or {}).get("conviction", {}).get(
+              "tier") == "BLOCK")
+
+    # Fail-closed (Phase 3 Wave 2 Batch 11, item 2): a raising
+    # conviction gate refuses the entry instead of leaving the
+    # filter pass untouched. Patch GS._conviction.gate itself:
+    # GS imports conviction as a top-level module, which is a
+    # different module object from daemon.launch_scanner
+    # .conviction, so patching C.gate would not reach the gate
+    # GS calls.
+    _orig_gate = GS._conviction.gate
+
+    def _boom_gate(values):
+        raise RuntimeError("conviction exploded")
+
+    GS._conviction.gate = _boom_gate
+    try:
+        _q_before = RQ.count("grad_select", home=TMP)
+        GS._evaluate = _fake_pass(dict(STRONG))
+        res = GS.evaluate_candidate(eng, cand, time.time(),
+                                    lane="grad_select")
+        check("integration: raising gate refuses the entry",
+              res["verdict"] == "reject")
+        check("integration: raising gate reason is "
+              "conviction_block",
+              res["reason"] == "conviction_block")
+        check("integration: raising gate stamps the error record",
+              (res.get("values") or {}).get("conviction", {}).get(
+                  "tier") == "BLOCK"
+              and (res.get("values") or {}).get(
+                  "conviction", {}).get("reasons")
+              == ["conviction_error"])
+        check("integration: raising gate enqueues no review",
+              RQ.count("grad_select", home=TMP) == _q_before)
+    finally:
+        GS._conviction.gate = _orig_gate
 
     GS._evaluate = _fake_reject("slow_curve")
     res = GS.evaluate_candidate(eng, cand, time.time(),

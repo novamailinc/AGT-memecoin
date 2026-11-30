@@ -41,6 +41,18 @@ on the stored input), and queryable per mint via list_by_mint().
 The lane's decision is attached as record["lane_decision"] (top
 level, outside the replayed input snapshot, so replay() is
 unaffected) with the evidence snapshot the lane saw.
+
+Wallet-history observation (Phase 3 Wave 2 Batch 11, item 3):
+the same call also reads the wallet memory for the candidate
+(wallet_history.wallet_history) and hands the resulting
+observation to the runner as a signal-provider observation.
+The observation is shadow-only by construction: it arrives as
+outcome "flag" when any wallet fact was observed (advisory,
+never a qualifying positive) or "unknown" when the evidence is
+insufficient, with verification "unverified", so it cannot
+change the fusion verdict, let alone the lane's entry decision.
+A missing wallet history reads as insufficient evidence, never
+as a pass or a fail.
 """
 import logging
 import os
@@ -85,6 +97,44 @@ def _restrictions(evidence):
     return restrictions
 
 
+def _deployer_from_evidence(evidence):
+    """The deployer wallet the lane saw for this candidate, or
+    None. Candidates carry it as "creator"/"deployer", or in the
+    PumpPortal create-event shape extra.trader. Never raises."""
+    try:
+        ev = evidence or {}
+        for key in ("creator", "deployer"):
+            val = ev.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        extra = ev.get("extra")
+        if isinstance(extra, dict):
+            val = extra.get("trader")
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return None
+    except Exception:
+        return None
+
+
+def _wallet_observation(mint, evidence, home, now):
+    """One wallet-history fusion observation for the candidate,
+    or None when the observation cannot be built. Shadow-only:
+    outcome "flag" (observed) or "unknown" (insufficient
+    evidence). Never raises."""
+    try:
+        try:
+            from daemon.launch_scanner import wallet_history as _wh
+        except ImportError:
+            import wallet_history as _wh
+        history = _wh.wallet_history(
+            mint, deployer=_deployer_from_evidence(evidence),
+            home=home, now=now)
+        return _wh.observation_for_fusion(history, now=now)
+    except Exception:
+        return None
+
+
 def observe_candidate(mint, lane, lane_decision, lane_reason,
                       evidence=None, home=None, journal=None,
                       runner=None, now=None):
@@ -121,8 +171,12 @@ def observe_candidate(mint, lane, lane_decision, lane_reason,
             if runner is None:
                 runner = ShadowFusionRunner(
                     event_store=None, journal=journal)
+            wallet_obs = _wallet_observation(mint, snap, home, now)
+            provider = None
+            if wallet_obs is not None:
+                provider = lambda _m, _l, _o=wallet_obs: [_o]
             record = runner.run(
-                mint, lane=lane, signal_provider=None, events=[],
+                mint, lane=lane, signal_provider=provider, events=[],
                 restrictions=_restrictions(snap))
             record["lane_decision"] = {
                 "decision": lane_decision,

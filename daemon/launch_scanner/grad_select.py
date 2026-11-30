@@ -1160,9 +1160,12 @@ def evaluate_candidate(engine, cand, now, lane=None):
     # runs ONLY after the filters + Rule A pass, so it can only
     # remove entries, never add one. WEAK candidates go to the
     # REVIEW sentinel queue instead of entering; SKIP/BLOCK reject
-    # with their own distinct reasons. Fail-soft: any error here
-    # leaves the filter verdict untouched (the gate never breaks
-    # an entry the filters passed).
+    # with their own distinct reasons. Fail-closed (Phase 3 Wave
+    # 2 Batch 11, item 2): any error in the gate refuses the
+    # entry with reason "conviction_block" and the shared
+    # error record from conviction.error_record(), matching the
+    # safety gate's doctrine and the gate's own internal error
+    # path. A scoring failure must never admit an entry.
     if result.get("verdict") == "pass":
         try:
             if _conviction is not None:
@@ -1186,8 +1189,9 @@ def evaluate_candidate(engine, cand, now, lane=None):
                 # close via _stamp_detection); the verdict/reason
                 # change ONLY when the gate refuses or reviews, so
                 # a filter pass keeps its existing shape (verdict
-                # "pass", reason "") — the fail-soft contract in
-                # tests/test_bear_score.py depends on it.
+                # "pass", reason "") — the pass-shape contract in
+                # tests/test_bear_score.py depends on it (a raising
+                # bear scorer leaves a pass byte-identical).
                 if gated["verdict"] != "pass":
                     result["verdict"] = gated["verdict"]
                     result["reason"] = gated["reason"]
@@ -1205,7 +1209,24 @@ def evaluate_candidate(engine, cand, now, lane=None):
                         except Exception:
                             pass
         except Exception:
-            pass
+            # Fail-closed: the gate errored, so the entry is
+            # refused, never admitted on the filter verdict
+            # alone. Same reason + record as the gate's own
+            # internal error path (conviction.error_record()).
+            try:
+                _err = _conviction.error_record() \
+                    if _conviction is not None \
+                    and hasattr(_conviction, "error_record") \
+                    else {"score": -10, "tier": "BLOCK",
+                          "components": {},
+                          "reasons": ["conviction_error"]}
+            except Exception:
+                _err = {"score": -10, "tier": "BLOCK",
+                        "components": {},
+                        "reasons": ["conviction_error"]}
+            result["verdict"] = "reject"
+            result["reason"] = "conviction_block"
+            result.setdefault("values", {})["conviction"] = _err
     try:
         if _bear is not None:
             vals = result.setdefault("values", {})

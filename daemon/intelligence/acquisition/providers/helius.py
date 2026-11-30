@@ -23,7 +23,15 @@ accounts to evade provider limits); legacy ``HELIUS_API_KEY`` is
 slot-1 compatibility only, as is the on-disk
 ``<home>/helius/api_key`` file (the reserves transport's historical
 slot-1 source). Slots 2/3 are env-only. A missing source stays
-missing — a pre-I/O skip, never a silent substitution.
+missing — a pre-I/O skip, never a silent substitution. Vault
+fallback (2026-11-30 wiring): when a slot has no env/disk source,
+it is filled from the vault credential of the same number
+(``custom.helius`` / ``custom.helius-2`` / ``custom.helius-3``)
+via the short-lived surrogate; the adapter re-encodes the
+surrogate with ``urlencode`` so the request URL is byte-identical
+to the helper-built URL. Pacing is the shared account bucket, never
+the surrogate value, so rotation of the surrogate changes nothing
+about throttling.
 
 NULL VS ERROR (2026-11-22, resolved): a JSON-null answer (e.g.
 getTransaction for a not-yet-indexed signature) is reported as
@@ -115,9 +123,32 @@ def numbered_keys(home=None):
         # retired rotation path read.
         slot1 = _read_key_file(os.path.join(str(home), 'helius',
                                             'api_key'))
-    return [slot1,
-            os.environ.get('HELIUS_API_KEY_2'),
-            os.environ.get('HELIUS_API_KEY_3')]
+    if not slot1:
+        # Vault fallback (2026-11-30): the linked Helius
+        # credential lives in the vault, not on disk. The value is
+        # the RAW surrogate; revised_call re-encodes it with
+        # urlencode so the request URL is byte-identical to the
+        # helper-built URL the reserves path already uses.
+        try:
+            from . import vault_bridge as _vb
+            slot1 = _vb.vault_helius_key(_vb.CRED_HELIUS)
+        except Exception:
+            slot1 = None
+    slot2 = os.environ.get('HELIUS_API_KEY_2')
+    if not slot2:
+        try:
+            from . import vault_bridge as _vb
+            slot2 = _vb.vault_helius_key(_vb.CRED_HELIUS_2)
+        except Exception:
+            slot2 = None
+    slot3 = os.environ.get('HELIUS_API_KEY_3')
+    if not slot3:
+        try:
+            from . import vault_bridge as _vb
+            slot3 = _vb.vault_helius_key(_vb.CRED_HELIUS_3)
+        except Exception:
+            slot3 = None
+    return [slot1, slot2, slot3]
 
 
 def _record_key_stat(home, label, field, cost=0):
@@ -188,7 +219,7 @@ def revised_call(adapter,method,params,timeout,max_transport_attempts=None):
     on another key. The bucket's rate is the operator's allocation
     policy and is unchanged by this dispatch layer.
     """
-    import hashlib,json
+    import hashlib,json,urllib.parse
     from .base import http_json_rpc,_parse_rpc_body
     from daemon.launch_scanner import helius_ratelimit
     keys=numbered_keys(home=adapter.home)
@@ -222,7 +253,13 @@ def revised_call(adapter,method,params,timeout,max_transport_attempts=None):
             return out
         transport_attempts+=1
         start=time.monotonic()
-        status,body,err,retry=http_json_rpc('https://mainnet.helius-rpc.com/?api-key={key}'.format(key=key),method,params,timeout=timeout,_opener=adapter._transport)
+        # Build the query with urlencode so a vault surrogate is
+        # encoded exactly the way the helper builds it (the
+        # reserves path's proven URL); plain disk/env keys are
+        # unaffected (urlencode is identity for them).
+        url = ('https://mainnet.helius-rpc.com/?' +
+               urllib.parse.urlencode([('api-key', key)]))
+        status,body,err,retry=http_json_rpc(url,method,params,timeout=timeout,_opener=adapter._transport)
         value,kind,wait,rl_kind=_parse_rpc_body('helius',status,body,err,retry_after=retry)
         if err is not None and status is None:
             # UNKNOWN post-I/O transport outcome: the request may have

@@ -246,7 +246,16 @@ def chainstack_endpoint(home=None):
         # level up (mirrors how alchemy_key reads {home}/alchemy/).
         key = _read_key_file(os.path.join(home, "chainstack", "api_key"))
     if not key:
-        return None
+        # Vault fallback (2026-11-30): the linked Chainstack
+        # credential lives in the vault, not on disk; the surrogate
+        # is placed RAW in the / path position, exactly as the
+        # proven endpoint-mode verify script does. Fail-soft: None
+        # when the vault cannot issue.
+        try:
+            from . import vault_bridge as _vb
+            return _vb.vault_chainstack_url()
+        except Exception:
+            return None
     if key.startswith("http://") or key.startswith("https://"):
         # A full URL stored in the key file by mistake: use as-is.
         return key
@@ -281,7 +290,24 @@ def _alchemy_credential_key(home=None):
 
 def alchemy_url(home=None):
     key = _alchemy_credential_key(home=home)
-    return ALCHEMY_HTTPS_TMPL.format(key=key) if key else None
+    if key:
+        return ALCHEMY_HTTPS_TMPL.format(key=key)
+    # A configured value that _alchemy_credential_key refused must
+    # stay refused: never silently replace an operator's explicit
+    # value with the vault. The vault only fills a genuinely
+    # unconfigured adapter.
+    if alchemy_key(home=home) is not None:
+        return None
+    # Vault fallback (2026-11-30): the linked Alchemy credential
+    # lives in the vault, not on disk; the surrogate is placed RAW
+    # in the /v2/ path position, exactly as the proven endpoint-mode
+    # verify script does. Fail-soft: None when the vault cannot
+    # issue, and callers fall back to the next provider.
+    try:
+        from . import vault_bridge as _vb
+        return _vb.vault_alchemy_url()
+    except Exception:
+        return None
 
 
 def alchemy_wss_url(home=None):

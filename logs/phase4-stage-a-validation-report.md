@@ -410,3 +410,11 @@ its result is recorded in the push verification below.
   strategy, not current code.
 - Demo-scale gates unevaluable at $10 until the funding model
   is corrected (owner decision).
+
+## Push verification
+
+- Commit `78511ff836bafd182ed0efac996b691d7cbd37cf` on main
+  (parent `b7b802c0`), pushed 2026-11-30T06:03:20Z.
+- CI run **46363676792**: conclusion **success**, all three jobs
+  green (Python test suites, Worker contract tests, Installer
+  idempotency), verified on head `78511ff8`.

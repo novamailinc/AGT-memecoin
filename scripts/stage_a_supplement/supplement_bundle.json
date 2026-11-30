@@ -1,0 +1,1634 @@
+{
+ "title": "Phase 4 Stage A supplement: independent verification of the owner live10 demo export",
+ "generated_utc": "2026-11-30T11:45:02Z",
+ "inputs": {
+  "replay_csv": {
+   "path": "data/demo/demo_replay_nov5_nov13.csv",
+   "sha256": "d20cea034682afba025a3d4d5b3383cb2d6173a23bc54ac1135d7f25e92d9141",
+   "bytes": 382291
+  },
+  "last500_csv": {
+   "path": "data/demo/demo_trades_last500.csv",
+   "sha256": "22a4844d9e57ae5a80cc0aba6e72bd87c6943c5239a6ae8c75ce13d6fcf9c8b7",
+   "bytes": 67188
+  },
+  "ledger_pre_reset": {
+   "path": "data/demo/live10_demo_ledger_PRE_RESET.json",
+   "sha256": "f89df67507300dfdf2741eafe6668430f71e6eca2243820c4951fd47d3ffabfc",
+   "bytes": 545327
+  },
+  "ledger_current": {
+   "path": "data/demo/live10_demo_ledger_CURRENT.json",
+   "sha256": "0a710731f7128dbe6af95b83f2d7777ad1cc9e67c7e8a006d9a90b85b84959a3",
+   "bytes": 377994
+  },
+  "demo_summary": {
+   "path": "data/demo/demo_summary.json",
+   "sha256": "1b73016e0f816ca0ef7aa7031450c3d16332aeb46cb8fc86f70c90ee83df0e4a",
+   "bytes": 1722
+  },
+  "replay_json": {
+   "path": "data/demo/live10_replay_nov5_nov13.json",
+   "sha256": "06d9a03a51f18c8b693d8d56babee7c4afa5adfddaaeeb064dc9889783066491",
+   "bytes": 676290
+  },
+  "classify_json": {
+   "path": "data/demo/live10_classify_nov5_nov13.json",
+   "sha256": "542621793955f02a83596e0c2ec9a84498e1b76ea2a10f22bcd1eeebf8a5ef3e",
+   "bytes": 1787
+  },
+  "voided": {
+   "path": "data/voided_closes.json",
+   "sha256": "87f80365f45e5bcd45c3696dad28d9269698c70603f79dcb108cfc0335fab37d",
+   "bytes": 3229
+  },
+  "paper_csv": {
+   "path": "data/paper/paper_trades_all_lanes.csv",
+   "sha256": "8784025041503a1c8af825c98bf32ba74bae1a15675f20cd97710d23d56162bf",
+   "bytes": 377416
+  },
+  "paper_ledger_grad_select": {
+   "path": "data/paper/grad_select_ledger.json",
+   "sha256": "7e06318da3b762bc29e4af978605ab94b044d6c110add97773568cce1e8d3612",
+   "bytes": 1990946
+  },
+  "paper_ledger_tranche": {
+   "path": "data/paper/tranche_ledger.json",
+   "sha256": "a61cb8686df798c751bff65c1b4f48b1edf8fd8557f7da2224bda88f393cc690",
+   "bytes": 2167504
+  },
+  "paper_ledger_tranche_protect": {
+   "path": "data/paper/tranche_protect_ledger.json",
+   "sha256": "78b74f97c2c46a2af3f027233b0cdb0aeb4f88b03d02929b651baf59230caa48",
+   "bytes": 2130602
+  },
+  "paper_ledger_grad_raw": {
+   "path": "data/paper/grad_raw_ledger.json",
+   "sha256": "0c888063898ba9276192f1185b8f66306f6f108952a7bb9ed0253f652a387036",
+   "bytes": 2042095
+  },
+  "paper_ledger_momentum": {
+   "path": "data/paper/momentum_ledger.json",
+   "sha256": "86129d793d2814a4d477b8d6589ab428a161c54dda3385a2c22fe27554b26e8e",
+   "bytes": 387708
+  },
+  "analysis_live10_replay_full": {
+   "path": "data/analysis/live10_replay_full.py",
+   "sha256": "c4a1c58a03150fad8180017ea7d4a140efee05dfa1b77d3dc56c849f8b1bc995",
+   "bytes": 8228
+  },
+  "analysis_live10_classify_nov5_nov13": {
+   "path": "data/analysis/live10_classify_nov5_nov13.py",
+   "sha256": "5a6a07a529dae71e0b979f91d2dc4472d2cb0e4e1600b7b8e4e4a8e8ea48461e",
+   "bytes": 5952
+  },
+  "analysis_live10_repair_analysis": {
+   "path": "data/analysis/live10_repair_analysis.py",
+   "sha256": "d7132dc47018eb3a5cc18b539563a2c0e949afa8dac3fe407b327556ad351660",
+   "bytes": 5801
+  },
+  "analysis_live10_gap_inventory": {
+   "path": "data/analysis/live10_gap_inventory.py",
+   "sha256": "d75471e5d708b2d1ac810294ba85aa37dbe4b5935619231925132bf877301825",
+   "bytes": 4445
+  },
+  "analysis_live10_last500_verify": {
+   "path": "data/analysis/live10_last500_verify.py",
+   "sha256": "1877c60ab41e9a88d35428b5faae9b2e60e8311fde588b841dc7e6e0107faffe",
+   "bytes": 3473
+  },
+  "analysis_live10_replay_scan": {
+   "path": "data/analysis/live10_replay_scan.py",
+   "sha256": "c6f0145f65d45fb131cc5ba9bac4bbdfc1d7214fdcef294fff60872315b21b6f",
+   "bytes": 7266
+  }
+ },
+ "task1_join": {
+  "replay_rows": 3199,
+  "last500_rows": 500,
+  "replay_ts_range": [
+   "2026-11-04T23:50:06Z",
+   "2026-11-13T18:08:22Z"
+  ],
+  "last500_ts_range": [
+   "2026-11-13T18:08:22Z",
+   "2026-11-28T16:30:45Z"
+  ],
+  "replay_last_ts": "2026-11-13T18:08:22Z",
+  "last500_first_ts": "2026-11-13T18:08:22Z",
+  "boundary_matches_at_2026_11_13_18_08_22_utc": true,
+  "duplicate_rows_on_join": [
+   {
+    "key": [
+     "tranche",
+     "FgGY3F2H38NzqcFHfHdrWXabMPN8yHaWEQ67dGoWpump",
+     "2026-11-13T18:08:22Z"
+    ],
+    "origins": [
+     "replay",
+     "last500"
+    ],
+    "paper_pnl": 17.8429,
+    "contributed": 7.1372,
+    "funded": true,
+    "identical_values": true
+   }
+  ],
+  "duplicate_count": 1,
+  "joined_distinct_rows": 3698,
+  "replay_funded_rows": 1612,
+  "last500_funded_rows": 372,
+  "naive_funded_sum_no_dedup": 1984,
+  "joined_distinct_funded_rows": 1983,
+  "ledger_funded_closes": 2059,
+  "missing_nov02_to_nov04_funded_closes_derived": 76,
+  "replay_funded_contrib_sum_usd": 9252.2569,
+  "last500_funded_contrib_sum_usd": 8424.7636,
+  "joined_distinct_funded_contrib_sum_usd": 17669.8833,
+  "replay_csv_vs_replay_json_mismatches": 0,
+  "last500_csv_vs_mirrored_missing": 0,
+  "last500_csv_vs_mirrored_mismatches": 0,
+  "ledger_observed": 4329,
+  "ledger_wins": 1022,
+  "ledger_net_usd": 17696.2035,
+  "nov02_to_nov04_derived": {
+   "method": "replay JSON end_comb (Nov 13 18:08 state, which includes the Nov 5 snapshot baseline) minus the 3,199 replay rows",
+   "funded_closes": 76,
+   "net_usd": 26.3202,
+   "wins": 17,
+   "observed_closes": 630,
+   "note": "individual closes do not survive as rows; only these aggregates are derivable"
+  },
+  "funded_by_lane": {
+   "grad_select": {
+    "replay": 705,
+    "last500": 157,
+    "joined_distinct": 862,
+    "ledger": 929
+   },
+   "tranche": {
+    "replay": 785,
+    "last500": 112,
+    "joined_distinct": 896,
+    "ledger": 901
+   },
+   "tranche_protect": {
+    "replay": 118,
+    "last500": 103,
+    "joined_distinct": 221,
+    "ledger": 223
+   },
+   "grad_raw": {
+    "replay": 4,
+    "last500": 0,
+    "joined_distinct": 4,
+    "ledger": 6
+   }
+  }
+ },
+ "task2_residue": {
+  "deviation_rule": {
+   "rule": "entry_features.payload_verify.deviation_pct > 25, from the paper lane ledger close joined on lane|mint|close_ts",
+   "equivalence_check": {
+    "rows_with_payload_verify": 1209,
+    "status_dq_deviation_agrees_with_dev_gt_25": 1209,
+    "disagreements": 0,
+    "rows_without_payload_verify": 948
+   },
+   "void_match": "(lane, mint) with |close_ts difference| <= 5 seconds; exact float equality fails on one close by 3e-7 seconds"
+  },
+  "a_voided_phantoms": {
+   "method": "sum of funded_pnl_usd over the funded entries in data/voided_closes.json",
+   "recomputed_usd": 8554.4,
+   "stated_usd": 8554.4,
+   "difference_usd": 0.0,
+   "funded_void_entries": 2,
+   "funded_void_rows_in_joined_series": [
+    {
+     "lane": "tranche",
+     "mint": "91GG7PWsUTmXwHcDtkoaEm77v1xc6NyQWoETFjrDpump",
+     "ts_iso": "2026-11-22T08:18:46Z",
+     "contributed_usd": 5241.0723
+    },
+    {
+     "lane": "tranche",
+     "mint": "DQzySaVnwQqkB7g631nw5riaaYF5FoEi2foNPPSDpump",
+     "ts_iso": "2026-11-24T22:26:48Z",
+     "contributed_usd": 3313.3255
+    }
+   ],
+   "row_contrib_sum_usd": 8554.3978,
+   "note": "row contribs sum to 8,554.3978; the void file rounds each funded_pnl_usd to cents, a 0.0022 USD rounding difference"
+  },
+  "b_nonphantom_deviating_last500": {
+   "method": "join the 500 mirrored closes to the paper lane ledgers; funded, deviating by the rule above, not voided; sum contributed_usd",
+   "recomputed_usd": 1337.7468,
+   "recomputed_n": 80,
+   "stated_usd": 1337.75,
+   "difference_usd": -0.0032,
+   "voided_funded_in_last500_n": 2,
+   "voided_funded_in_last500_usd": 8554.3978,
+   "retained_funded_in_last500_n": 290,
+   "retained_funded_in_last500_usd": -1467.381,
+   "unmatched_mirrored_n": 0
+  },
+  "c_nonphantom_deviating_nov09_13_replay": {
+   "method": "join the 3,199 replay records to the paper lane ledgers; funded, classifiable, deviating by the rule above, not voided; sum contrib",
+   "recomputed_usd": 7445.4223,
+   "recomputed_n": 422,
+   "stated_usd": 7445.42,
+   "difference_usd": 0.0023,
+   "classifiable_n": 1501,
+   "unclassifiable_n": 1698,
+   "classifiable_funded_retained_n": 428,
+   "classifiable_funded_retained_usd": -647.3646,
+   "voided_funded_in_replay_n": 0,
+   "per_lane": {
+    "grad_select": {
+     "excl_n": 148,
+     "excl_usd": 2901.8156,
+     "ret_n": 195,
+     "ret_usd": -69.9797,
+     "unclass_funded_n": 362,
+     "unclass_funded_usd": 1306.2965
+    },
+    "tranche": {
+     "excl_n": 219,
+     "excl_usd": 3394.6298,
+     "ret_n": 170,
+     "ret_usd": -355.9204,
+     "unclass_funded_n": 396,
+     "unclass_funded_usd": 1155.2628
+    },
+    "tranche_protect": {
+     "excl_n": 55,
+     "excl_usd": 1148.9769,
+     "ret_n": 61,
+     "ret_usd": -207.314,
+     "unclass_funded_n": 2,
+     "unclass_funded_usd": -3.7417
+    },
+    "grad_raw": {
+     "excl_n": 0,
+     "excl_usd": 0.0,
+     "ret_n": 2,
+     "ret_usd": -14.1505,
+     "unclass_funded_n": 2,
+     "unclass_funded_usd": -3.6184
+    }
+   },
+   "owner_classify_json_cross_check": {
+    "owner_n_class": 1501,
+    "owner_n_unclass": 1698,
+    "owner_tot_excl": 7445.422300000001,
+    "owner_tot_void": 0.0,
+    "owner_tot_unclass": 2454.1992000000005,
+    "owner_tot_funded": 9252.256900000008,
+    "match": true
+   }
+  },
+  "nov04_to_nov09_unclassifiable_residue_bounds": {
+   "method": "residue inside the unclassifiable funded closes is bounded by the sum of their negative contribs (lower) and the sum of their positive contribs (upper)",
+   "recomputed_bounds_usd": [
+    -1604.6637,
+    4058.8629
+   ],
+   "stated_bounds_usd": [
+    -1604.66,
+    4058.86
+   ],
+   "unclassifiable_funded_n": 762,
+   "unclassifiable_funded_sum_usd": 2454.1992
+  },
+  "total_verified_residue_usd": 17337.5691,
+  "total_stated_residue_usd": 17337.57,
+  "total_residue_difference_usd": -0.0009,
+  "retained_honest_net": {
+   "recomputed_verified_retained_distinct_usd": -2121.8828,
+   "retained_closes_distinct_n": 717,
+   "stated_retained_honest_closes_net_usd": -2114.75,
+   "difference_usd": -7.1328,
+   "difference_explanation": "the stated -2,114.75 double counts the Nov 13 18:08:22 UTC boundary close (+7.1372 USD), which is retained in both the replay and the last 500; the distinct row total is -2,121.88 USD (the remaining 0.0044 USD of the -7.1328 USD difference is the owner rounding of -2,114.7456 to -2,114.75)",
+   "coverage_note": "this retained net covers only the 717 distinct funded closes whose entry data survives and passes; the 762 unclassifiable Nov 4 to 9 funded closes and the 76 Nov 2 to 4 funded closes are not in it"
+  }
+ },
+ "task3_gates_demo": {
+  "cost_method": {
+   "scenario": {
+    "fee_bps_per_leg": 125.0,
+    "slippage_bps": 100.0,
+    "price_impact_bps": 50.0,
+    "route_failure_entry": 0.01,
+    "route_failure_exit": 0.01,
+    "token_account_cost_usd_per_trade": 0.1464,
+    "paper_stake_usd": 25.0
+   },
+   "application": "raw multiple R = 1 + paper_pnl / 25. Paper rows already embed the 125 bps entry plus 125 bps exit fees (verified: per leg realized factor median 0.97516 equals (1 minus 0.0125) squared), so fees are not applied again. Primary cost adjusted proceeds = R times (0.985 / 1.015) minus 0.1464 / 25. Route failure is not a proceeds haircut: a failed entry produces no trade, a failed exit leg retries. Sensitivities for a 1 percent exit haircut and for fees re applied are computed.",
+   "demo_scale_rule": "demo scale USD per row uses that row own demo scale (contributed / paper_pnl for funded rows), not a blanket 0.4. The last 500 window contains funded closes at scale 2.0 on Nov 16 to 17 (32 closes) and scale 0.8 on Nov 22 (6 closes), verified against balance_after_usd deltas.",
+   "rug_proxy": "raw realized multiple at or below 0.05x",
+   "win_thresholds": "cost adjusted proceeds multiple above 1.0x and at or above 1.5x"
+  },
+  "series": {
+   "A_verified_only_exclusion": {
+    "definition": "joined distinct funded closes minus verified residue only: 2 voided phantoms plus 422 replay deviating plus 80 last 500 deviating",
+    "n": 1479,
+    "removed": {
+     "void": 2,
+     "deviating": 502
+    }
+   },
+   "B_stated_residue_assumption": {
+    "definition": "same removal set as A, but justified by the export stated residue figures instead of the recomputation",
+    "n": 1479,
+    "note": "A and B converge exactly: all three stated residue components reproduced to the cent. The only stated versus verified difference is the retained net total, which double counts the boundary close and does not change the removal set."
+   },
+   "S_verified_honest_only_sensitivity": {
+    "definition": "only the 717 distinct funded closes whose entry data survives and passes; the 762 unclassifiable Nov 4 to 9 closes are dropped as unevaluable, not as dishonest",
+    "n": 717
+   },
+   "BOOKED_contrast_not_performance": {
+    "definition": "all 1,983 distinct funded closes with residue included, shown only to display the distortion",
+    "n": 1983
+   }
+  },
+  "gates": {
+   "A_verified_only_exclusion": {
+    "label": "A_verified_only_exclusion",
+    "n": 1479,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 0.1511,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 0.1922,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": true,
+     "lo": 0.0514,
+     "hi": 0.2651,
+     "resamples": 10000,
+     "seed": 20261130
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 0.1224,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 0.1396,
+    "profit_factor_cost_adjusted": 1.3596,
+    "profit_factor_raw_no_incremental_costs": 1.4682,
+    "win_rate_gt_1x_cost_adjusted": 0.378,
+    "win_rate_gt_1x_wilson95": [
+     0.3536,
+     0.403
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.2921,
+    "win_rate_ge_1p5x_wilson95": [
+     0.2695,
+     0.3158
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.1494,
+    "rug_count": 221,
+    "total_pnl_usd_demo_scale_cost_adjusted": -147.2219,
+    "total_pnl_usd_100_basis_cost_adjusted": 5586.9808,
+    "max_consecutive_losses": 19,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 1035,
+     "eval_n": 444,
+     "dev_expectancy_per_1_usd": 0.3196,
+     "eval_expectancy_per_1_usd": -0.2418
+    }
+   },
+   "B_stated_residue_assumption": {
+    "label": "B_stated_residue_assumption",
+    "n": 1479,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 0.1511,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 0.1922,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": true,
+     "lo": 0.0514,
+     "hi": 0.2651,
+     "resamples": 10000,
+     "seed": 20261130
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 0.1224,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 0.1396,
+    "profit_factor_cost_adjusted": 1.3596,
+    "profit_factor_raw_no_incremental_costs": 1.4682,
+    "win_rate_gt_1x_cost_adjusted": 0.378,
+    "win_rate_gt_1x_wilson95": [
+     0.3536,
+     0.403
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.2921,
+    "win_rate_ge_1p5x_wilson95": [
+     0.2695,
+     0.3158
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.1494,
+    "rug_count": 221,
+    "total_pnl_usd_demo_scale_cost_adjusted": -147.2219,
+    "total_pnl_usd_100_basis_cost_adjusted": 5586.9808,
+    "max_consecutive_losses": 19,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 1035,
+     "eval_n": 444,
+     "dev_expectancy_per_1_usd": 0.3196,
+     "eval_expectancy_per_1_usd": -0.2418
+    }
+   },
+   "S_verified_honest_only_sensitivity": {
+    "label": "S_verified_honest_only_sensitivity",
+    "n": 717,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.2426,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.2135,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": true,
+     "lo": -0.334,
+     "hi": -0.139,
+     "resamples": 10000,
+     "seed": 20261130
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2616,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2502,
+    "profit_factor_cost_adjusted": 0.5334,
+    "profit_factor_raw_no_incremental_costs": 0.5799,
+    "win_rate_gt_1x_cost_adjusted": 0.2413,
+    "win_rate_gt_1x_wilson95": [
+     0.2114,
+     0.2739
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.1339,
+    "win_rate_ge_1p5x_wilson95": [
+     0.1109,
+     0.1608
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.1785,
+    "rug_count": 128,
+    "total_pnl_usd_demo_scale_cost_adjusted": -2351.6762,
+    "total_pnl_usd_100_basis_cost_adjusted": -4348.5351,
+    "max_consecutive_losses": 19,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 501,
+     "eval_n": 216,
+     "dev_expectancy_per_1_usd": -0.1783,
+     "eval_expectancy_per_1_usd": -0.3917
+    }
+   },
+   "BOOKED_contrast_not_performance": {
+    "label": "BOOKED_contrast_not_performance",
+    "n": 1983,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 0.9488,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 1.0142,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 0.9003,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 0.9293,
+    "profit_factor_cost_adjusted": 3.8212,
+    "profit_factor_raw_no_incremental_costs": 4.088,
+    "win_rate_gt_1x_cost_adjusted": 0.4997,
+    "win_rate_gt_1x_wilson95": [
+     0.4778,
+     0.5217
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.4246,
+    "win_rate_ge_1p5x_wilson95": [
+     0.403,
+     0.4465
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.1185,
+    "rug_count": 235,
+    "total_pnl_usd_demo_scale_cost_adjusted": 16490.5722,
+    "total_pnl_usd_100_basis_cost_adjusted": 47038.5134,
+    "max_consecutive_losses": 17,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 1388,
+     "eval_n": 595,
+     "dev_expectancy_per_1_usd": 0.6712,
+     "eval_expectancy_per_1_usd": 1.5965
+    }
+   }
+  },
+  "verdicts": {
+   "A_verified_only_exclusion": {
+    "expectancy_gt_0": "PASS",
+    "profit_factor_ge_1p30": "PASS",
+    "max_drawdown_le_10pct_demo_basis": "FAIL",
+    "daily_loss_le_3pct_demo_basis": "FAIL",
+    "out_of_sample_expectancy_gt_0": "FAIL",
+    "max_drawdown_pct_demo_basis": 104.9839,
+    "worst_day_loss_pct_demo_basis": -101.4754,
+    "max_drawdown_pct_100_basis": 52.4007,
+    "worst_day_loss_pct_100_basis": -45.6638
+   },
+   "B_stated_residue_assumption": {
+    "expectancy_gt_0": "PASS",
+    "profit_factor_ge_1p30": "PASS",
+    "max_drawdown_le_10pct_demo_basis": "FAIL",
+    "daily_loss_le_3pct_demo_basis": "FAIL",
+    "out_of_sample_expectancy_gt_0": "FAIL",
+    "max_drawdown_pct_demo_basis": 104.9839,
+    "worst_day_loss_pct_demo_basis": -101.4754,
+    "max_drawdown_pct_100_basis": 52.4007,
+    "worst_day_loss_pct_100_basis": -45.6638
+   },
+   "S_verified_honest_only_sensitivity": {
+    "expectancy_gt_0": "FAIL",
+    "profit_factor_ge_1p30": "FAIL",
+    "max_drawdown_le_10pct_demo_basis": "FAIL",
+    "daily_loss_le_3pct_demo_basis": "FAIL",
+    "out_of_sample_expectancy_gt_0": "FAIL",
+    "max_drawdown_pct_demo_basis": 6474.8438,
+    "worst_day_loss_pct_demo_basis": -394.2335,
+    "max_drawdown_pct_100_basis": 4348.5351,
+    "worst_day_loss_pct_100_basis": -357.9659
+   },
+   "BOOKED_contrast_not_performance": {
+    "expectancy_gt_0": "PASS",
+    "profit_factor_ge_1p30": "PASS",
+    "max_drawdown_le_10pct_demo_basis": "FAIL",
+    "daily_loss_le_3pct_demo_basis": "FAIL",
+    "out_of_sample_expectancy_gt_0": "PASS",
+    "max_drawdown_pct_demo_basis": 29.6432,
+    "worst_day_loss_pct_demo_basis": -9.6628,
+    "max_drawdown_pct_100_basis": 52.4007,
+    "worst_day_loss_pct_100_basis": -45.6638
+   }
+  },
+  "equity_curves": {
+   "A": {
+    "demo_10_basis": {
+     "label": "A_demo_10_basis",
+     "start_equity_usd": 10.0,
+     "final_equity_usd": -110.9017,
+     "peak_equity_usd": 2225.1791,
+     "max_drawdown_pct": 104.9839,
+     "max_drawdown_usd": 2336.0807,
+     "equity_went_negative": true,
+     "ruin_date_utc": "2026-11-17T11:54:09Z",
+     "ruin_note": "a drawdown above 100 percent means the cumulative losses exceeded the running peak: the bankroll was fully lost on the ruin date; later points are a cumulative sum past zero, not a balance a real account could hold",
+     "worst_day_utc": "2026-11-17",
+     "worst_day_loss_pct_of_start_of_day_equity": -101.4754,
+     "worst_day_loss_pct_of_starting_bankroll": -907.5336,
+     "daily_pnl_usd": {
+      "2026-11-05": 237.5135,
+      "2026-11-06": 397.8034,
+      "2026-11-07": -64.5462,
+      "2026-11-08": 409.6524,
+      "2026-11-09": 1119.3618,
+      "2026-11-10": -228.2998,
+      "2026-11-11": -246.8257,
+      "2026-11-12": -95.1443,
+      "2026-11-13": -277.5882,
+      "2026-11-14": -269.3267,
+      "2026-11-15": -222.7195,
+      "2026-11-16": -500.3934,
+      "2026-11-17": -296.4649,
+      "2026-11-18": -36.9742,
+      "2026-11-19": -28.1187,
+      "2026-11-20": 19.7556,
+      "2026-11-21": -8.8387,
+      "2026-11-22": -28.1461,
+      "2026-11-23": -2.7853,
+      "2026-11-25": -15.2402,
+      "2026-11-26": -6.2437
+     },
+     "daily_stats_coverage": "Nov 5 to Nov 28 only; Nov 2 to 4 daily attribution is impossible because those closes do not survive as rows",
+     "max_drawdown_coverage": "drawdown measured from Nov 4 23:50 UTC onward (curve starts at 36.3202 USD); any Nov 2 to 4 drawdown is unknown because those closes do not survive as rows"
+    },
+    "lane_notional_100_basis": {
+     "label": "A_100_basis",
+     "start_equity_usd": 100.0,
+     "final_equity_usd": 5686.9808,
+     "peak_equity_usd": 9996.5259,
+     "max_drawdown_pct": 52.4007,
+     "max_drawdown_usd": 70.5393,
+     "equity_went_negative": false,
+     "ruin_date_utc": null,
+     "ruin_note": null,
+     "worst_day_utc": "2026-11-04",
+     "worst_day_loss_pct_of_start_of_day_equity": -45.6638,
+     "worst_day_loss_pct_of_starting_bankroll": -45.6638,
+     "daily_pnl_usd": {
+      "2026-11-04": -45.6638,
+      "2026-11-05": 2972.4949,
+      "2026-11-06": 3076.7098,
+      "2026-11-07": -161.3654,
+      "2026-11-08": 1024.1301,
+      "2026-11-09": 2798.404,
+      "2026-11-10": -570.7507,
+      "2026-11-11": -617.0609,
+      "2026-11-12": -237.861,
+      "2026-11-13": -693.9701,
+      "2026-11-14": -673.3161,
+      "2026-11-15": -556.7989,
+      "2026-11-16": -318.7444,
+      "2026-11-17": -148.2324,
+      "2026-11-18": -92.4352,
+      "2026-11-19": -70.2964,
+      "2026-11-20": 49.3889,
+      "2026-11-21": -22.097,
+      "2026-11-22": -64.8815,
+      "2026-11-23": -6.9633,
+      "2026-11-25": -38.1005,
+      "2026-11-26": -15.6094
+     },
+     "note": "cumulative sum in close order; NOT a portfolio simulation: the demo CSVs carry no entry timestamps, so concurrent positions and fail closed entries cannot be modeled from these rows"
+    }
+   },
+   "S": {
+    "demo_10_basis": {
+     "label": "S_demo_10_basis",
+     "start_equity_usd": 10.0,
+     "final_equity_usd": -2315.356,
+     "peak_equity_usd": 36.3202,
+     "max_drawdown_pct": 6474.8438,
+     "max_drawdown_usd": 2351.6762,
+     "equity_went_negative": true,
+     "ruin_date_utc": "2026-11-09T19:01:24Z",
+     "ruin_note": "a drawdown above 100 percent means the cumulative losses exceeded the running peak: the bankroll was fully lost on the ruin date; later points are a cumulative sum past zero, not a balance a real account could hold",
+     "worst_day_utc": "2026-11-09",
+     "worst_day_loss_pct_of_start_of_day_equity": -394.2335,
+     "worst_day_loss_pct_of_starting_bankroll": -394.2335,
+     "daily_pnl_usd": {
+      "2026-11-05": 0.0,
+      "2026-11-09": -143.1864,
+      "2026-11-10": -193.4359,
+      "2026-11-11": -246.8257,
+      "2026-11-12": -95.1443,
+      "2026-11-13": -277.5882,
+      "2026-11-14": -269.3267,
+      "2026-11-15": -222.7195,
+      "2026-11-16": -500.3934,
+      "2026-11-17": -296.4649,
+      "2026-11-18": -36.9742,
+      "2026-11-19": -28.1187,
+      "2026-11-20": 19.7556,
+      "2026-11-21": -8.8387,
+      "2026-11-22": -28.1461,
+      "2026-11-23": -2.7853,
+      "2026-11-25": -15.2402,
+      "2026-11-26": -6.2437
+     },
+     "daily_stats_coverage": "Nov 5 to Nov 28 only; Nov 2 to 4 daily attribution is impossible because those closes do not survive as rows",
+     "max_drawdown_coverage": "drawdown measured from Nov 4 23:50 UTC onward (curve starts at 36.3202 USD); any Nov 2 to 4 drawdown is unknown because those closes do not survive as rows"
+    },
+    "lane_notional_100_basis": {
+     "label": "S_100_basis",
+     "start_equity_usd": 100.0,
+     "final_equity_usd": -4248.5351,
+     "peak_equity_usd": 100.0,
+     "max_drawdown_pct": 4348.5351,
+     "max_drawdown_usd": 4348.5351,
+     "equity_went_negative": true,
+     "ruin_date_utc": "2026-11-09T19:01:24Z",
+     "ruin_note": "a drawdown above 100 percent means the cumulative losses exceeded the running peak: the bankroll was fully lost on the ruin date; later points are a cumulative sum past zero, not a balance a real account could hold",
+     "worst_day_utc": "2026-11-09",
+     "worst_day_loss_pct_of_start_of_day_equity": -357.9659,
+     "worst_day_loss_pct_of_starting_bankroll": -357.9659,
+     "daily_pnl_usd": {
+      "2026-11-09": -357.9659,
+      "2026-11-10": -483.591,
+      "2026-11-11": -617.0609,
+      "2026-11-12": -237.861,
+      "2026-11-13": -693.9701,
+      "2026-11-14": -673.3161,
+      "2026-11-15": -556.7989,
+      "2026-11-16": -318.7444,
+      "2026-11-17": -148.2324,
+      "2026-11-18": -92.4352,
+      "2026-11-19": -70.2964,
+      "2026-11-20": 49.3889,
+      "2026-11-21": -22.097,
+      "2026-11-22": -64.8815,
+      "2026-11-23": -6.9633,
+      "2026-11-25": -38.1005,
+      "2026-11-26": -15.6094
+     },
+     "note": "cumulative sum in close order; NOT a portfolio simulation: the demo CSVs carry no entry timestamps, so concurrent positions and fail closed entries cannot be modeled from these rows"
+    }
+   },
+   "BOOKED": {
+    "demo_10_basis": {
+     "label": "BOOKED_demo_10_basis",
+     "start_equity_usd": 10.0,
+     "final_equity_usd": 16526.8924,
+     "peak_equity_usd": 16526.8924,
+     "max_drawdown_pct": 29.6432,
+     "max_drawdown_usd": 214.1252,
+     "equity_went_negative": false,
+     "ruin_date_utc": null,
+     "ruin_note": null,
+     "worst_day_utc": "2026-11-07",
+     "worst_day_loss_pct_of_start_of_day_equity": -9.6628,
+     "worst_day_loss_pct_of_starting_bankroll": -197.5878,
+     "daily_pnl_usd": {
+      "2026-11-05": 237.5135,
+      "2026-11-06": 397.8034,
+      "2026-11-07": -64.5462,
+      "2026-11-08": 409.6524,
+      "2026-11-09": 1235.6976,
+      "2026-11-10": 1247.4132,
+      "2026-11-11": 1337.4885,
+      "2026-11-12": 3388.931,
+      "2026-11-13": 277.6827,
+      "2026-11-14": 184.4665,
+      "2026-11-15": -204.7286,
+      "2026-11-16": -425.1533,
+      "2026-11-17": -296.4649,
+      "2026-11-18": -36.9742,
+      "2026-11-19": 106.7203,
+      "2026-11-20": 376.9438,
+      "2026-11-21": -30.804,
+      "2026-11-22": 5051.6411,
+      "2026-11-23": -17.2635,
+      "2026-11-24": 3215.0406,
+      "2026-11-25": -6.3498,
+      "2026-11-26": -6.2437,
+      "2026-11-27": 8.8294,
+      "2026-11-28": 106.9296
+     },
+     "daily_stats_coverage": "Nov 5 to Nov 28 only; Nov 2 to 4 daily attribution is impossible because those closes do not survive as rows",
+     "max_drawdown_coverage": "drawdown measured from Nov 4 23:50 UTC onward (curve starts at 36.3202 USD); any Nov 2 to 4 drawdown is unknown because those closes do not survive as rows"
+    },
+    "lane_notional_100_basis": {
+     "label": "BOOKED_100_basis",
+     "start_equity_usd": 100.0,
+     "final_equity_usd": 47138.5134,
+     "peak_equity_usd": 47138.5134,
+     "max_drawdown_pct": 52.4007,
+     "max_drawdown_usd": 70.5393,
+     "equity_went_negative": false,
+     "ruin_date_utc": null,
+     "ruin_note": null,
+     "worst_day_utc": "2026-11-04",
+     "worst_day_loss_pct_of_start_of_day_equity": -45.6638,
+     "worst_day_loss_pct_of_starting_bankroll": -45.6638,
+     "daily_pnl_usd": {
+      "2026-11-04": -45.6638,
+      "2026-11-05": 2972.4949,
+      "2026-11-06": 3076.7098,
+      "2026-11-07": -161.3654,
+      "2026-11-08": 1024.1301,
+      "2026-11-09": 3089.2423,
+      "2026-11-10": 3118.5324,
+      "2026-11-11": 3343.725,
+      "2026-11-12": 8472.3279,
+      "2026-11-13": 694.206,
+      "2026-11-14": 461.1664,
+      "2026-11-15": -511.8219,
+      "2026-11-16": -281.1244,
+      "2026-11-17": -148.2324,
+      "2026-11-18": -92.4352,
+      "2026-11-19": 266.8012,
+      "2026-11-20": 942.3595,
+      "2026-11-21": -77.0098,
+      "2026-11-22": 12642.1144,
+      "2026-11-23": -43.1589,
+      "2026-11-24": 8037.6015,
+      "2026-11-25": -15.8745,
+      "2026-11-26": -15.6094,
+      "2026-11-27": 22.0735,
+      "2026-11-28": 267.3242
+     },
+     "note": "cumulative sum in close order; NOT a portfolio simulation: the demo CSVs carry no entry timestamps, so concurrent positions and fail closed entries cannot be modeled from these rows"
+    }
+   }
+  },
+  "series_a_honest_range_under_unclassifiable_bounds": {
+   "method": "owner bounding convention at paper scale: honest series A = series A minus the unclassifiable residue, which lies between the sum of the unclassifiable negative per 1 USD P&L and the sum of its positive per 1 USD P&L",
+   "unclassifiable_cost_adjusted_per_1_usd_positive_sum": 646.2014,
+   "unclassifiable_cost_adjusted_per_1_usd_negative_sum": -248.7808,
+   "expectancy_per_1_usd_honest_range": [
+    -0.2858,
+    0.3193
+   ],
+   "profit_factor_honest_range": [
+    0.3199,
+    2.2669
+   ],
+   "point_estimate_expectancy": 0.1511,
+   "point_estimate_profit_factor": 1.3596,
+   "robustness": "the point estimate expectancy and profit factor passes in series A do NOT survive this range: the honest expectancy could be as low as the lower bound, and the honest profit factor as low as its lower bound"
+  },
+  "curve_caveat": "the demo basis curves apply the as run funded status and per row demo scales and do not re simulate the funding floor: once the counterfactual balance falls below the floor the closes would in reality have contributed 0, so the negative equity past the ruin date is a cumulative sum, not a holdable balance. The drawdown and daily loss gate failures do not depend on that tail: the 10 percent and 3 percent limits are breached before the ruin date in every honest variant.",
+  "evaluable_notes": {
+   "nov02_to_nov04": "76 funded closes, net +26.3202 USD, 17 wins: aggregates only, no rows, so they cannot enter any gate series and their residue is unbounded",
+   "nov04_to_nov09_unclassifiable": "762 funded closes, net +2,454.1992 USD: rows exist but no entry data survives, so their residue is bounded [-1,604.66, +4,058.86] USD, not exact; series A keeps them, series S drops them"
+  }
+ },
+ "task4_paper": {
+  "label": "PAPER",
+  "rows": 2157,
+  "ts_range": [
+   "2026-10-23T13:04:37Z",
+   "2026-11-29T23:09:01Z"
+  ],
+  "rows_by_lane": {
+   "grad_select": 500,
+   "tranche": 500,
+   "tranche_protect": 500,
+   "grad_raw": 500,
+   "momentum": 157
+  },
+  "stakes_usd_by_lane": {
+   "grad_select": 25.0,
+   "tranche": 25.0,
+   "tranche_protect": "25.0 (6 closes at 12.5)",
+   "grad_raw": 25.0,
+   "momentum": 1.0
+  },
+  "gates_all_lanes": {
+   "label": "PAPER_all_lanes",
+   "n": 2157,
+   "evaluable": true,
+   "expectancy_per_1_usd_cost_adjusted": 1.1674,
+   "expectancy_per_1_usd_raw_no_incremental_costs": 1.2501,
+   "expectancy_bootstrap_ci95_cost_adjusted": {
+    "computable": true,
+    "lo": 0.5439,
+    "hi": 1.9864,
+    "resamples": 10000,
+    "seed": 20261130
+   },
+   "expectancy_sensitivity_fees_reapplied_per_1_usd": 1.1132,
+   "expectancy_sensitivity_exit_haircut_per_1_usd": 1.1458,
+   "profit_factor_cost_adjusted": 4.3835,
+   "profit_factor_raw_no_incremental_costs": 4.8007,
+   "win_rate_gt_1x_cost_adjusted": 0.4877,
+   "win_rate_gt_1x_wilson95": [
+    0.4667,
+    0.5088
+   ],
+   "win_rate_ge_1p5x_cost_adjusted": 0.4112,
+   "win_rate_ge_1p5x_wilson95": [
+    0.3906,
+    0.4321
+   ],
+   "rug_rate_raw_mult_le_0p05x": 0.1131,
+   "rug_count": 244,
+   "total_pnl_usd_demo_scale_cost_adjusted": 63932.43,
+   "total_pnl_usd_100_basis_cost_adjusted": 63932.43,
+   "max_consecutive_losses": 33,
+   "largest_loss_per_1_usd_cost_adjusted": -1.0998,
+   "out_of_sample": {
+    "method": "chronological 70/30 split by close_ts",
+    "dev_n": 1509,
+    "eval_n": 648,
+    "dev_expectancy_per_1_usd": 0.6983,
+    "eval_expectancy_per_1_usd": 2.2598
+   }
+  },
+  "gates_by_lane": {
+   "grad_select": {
+    "label": "PAPER_grad_select",
+    "n": 500,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 0.4986,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 0.5503,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 0.4612,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 0.4836,
+    "profit_factor_cost_adjusted": 2.2976,
+    "profit_factor_raw_no_incremental_costs": 2.4576,
+    "win_rate_gt_1x_cost_adjusted": 0.492,
+    "win_rate_gt_1x_wilson95": [
+     0.4484,
+     0.5357
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.394,
+    "win_rate_ge_1p5x_wilson95": [
+     0.3521,
+     0.4375
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.15,
+    "rug_count": 75,
+    "total_pnl_usd_demo_scale_cost_adjusted": 6232.6408,
+    "total_pnl_usd_100_basis_cost_adjusted": 6232.6408,
+    "max_consecutive_losses": 9,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 350,
+     "eval_n": 150,
+     "dev_expectancy_per_1_usd": 0.7575,
+     "eval_expectancy_per_1_usd": -0.1055
+    }
+   },
+   "tranche": {
+    "label": "PAPER_tranche",
+    "n": 500,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 2.2734,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 2.3791,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 2.1919,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 2.2406,
+    "profit_factor_cost_adjusted": 9.1749,
+    "profit_factor_raw_no_incremental_costs": 9.8105,
+    "win_rate_gt_1x_cost_adjusted": 0.542,
+    "win_rate_gt_1x_wilson95": [
+     0.4982,
+     0.5852
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.476,
+    "win_rate_ge_1p5x_wilson95": [
+     0.4326,
+     0.5198
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.076,
+    "rug_count": 38,
+    "total_pnl_usd_demo_scale_cost_adjusted": 28416.9758,
+    "total_pnl_usd_100_basis_cost_adjusted": 28416.9758,
+    "max_consecutive_losses": 11,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 350,
+     "eval_n": 150,
+     "dev_expectancy_per_1_usd": 0.8378,
+     "eval_expectancy_per_1_usd": 5.623
+    }
+   },
+   "tranche_protect": {
+    "label": "PAPER_tranche_protect",
+    "n": 500,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 0.6799,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 0.7372,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 0.638,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 0.6631,
+    "profit_factor_cost_adjusted": 3.315,
+    "profit_factor_raw_no_incremental_costs": 3.583,
+    "win_rate_gt_1x_cost_adjusted": 0.526,
+    "win_rate_gt_1x_wilson95": [
+     0.4822,
+     0.5694
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.474,
+    "win_rate_ge_1p5x_wilson95": [
+     0.4306,
+     0.5178
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.094,
+    "rug_count": 47,
+    "total_pnl_usd_demo_scale_cost_adjusted": 8509.5937,
+    "total_pnl_usd_100_basis_cost_adjusted": 8509.5937,
+    "max_consecutive_losses": 9,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 350,
+     "eval_n": 150,
+     "dev_expectancy_per_1_usd": 0.914,
+     "eval_expectancy_per_1_usd": 0.1337
+    }
+   },
+   "grad_raw": {
+    "label": "PAPER_grad_raw",
+    "n": 500,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": 1.6651,
+    "expectancy_per_1_usd_raw_no_incremental_costs": 1.7523,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": 1.5987,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": 1.6384,
+    "profit_factor_cost_adjusted": 5.116,
+    "profit_factor_raw_no_incremental_costs": 5.4047,
+    "win_rate_gt_1x_cost_adjusted": 0.478,
+    "win_rate_gt_1x_wilson95": [
+     0.4346,
+     0.5218
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.392,
+    "win_rate_ge_1p5x_wilson95": [
+     0.3502,
+     0.4355
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.166,
+    "rug_count": 83,
+    "total_pnl_usd_demo_scale_cost_adjusted": 20813.5157,
+    "total_pnl_usd_100_basis_cost_adjusted": 20813.5157,
+    "max_consecutive_losses": 33,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 350,
+     "eval_n": 150,
+     "dev_expectancy_per_1_usd": 0.5801,
+     "eval_expectancy_per_1_usd": 4.1968
+    }
+   },
+   "momentum": {
+    "label": "PAPER_momentum",
+    "n": 157,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.2567,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.0832,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2788,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2641,
+    "profit_factor_cost_adjusted": 0.37,
+    "profit_factor_raw_no_incremental_costs": 0.7037,
+    "win_rate_gt_1x_cost_adjusted": 0.2102,
+    "win_rate_gt_1x_wilson95": [
+     0.1538,
+     0.2805
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.121,
+    "win_rate_ge_1p5x_wilson95": [
+     0.0789,
+     0.1813
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.0064,
+    "rug_count": 1,
+    "total_pnl_usd_demo_scale_cost_adjusted": -40.296,
+    "total_pnl_usd_100_basis_cost_adjusted": -40.296,
+    "max_consecutive_losses": 16,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0998,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 109,
+     "eval_n": 48,
+     "dev_expectancy_per_1_usd": -0.2169,
+     "eval_expectancy_per_1_usd": -0.347
+    }
+   }
+  },
+  "deviating_and_voided_share": {
+   "grad_select": {
+    "n": 500,
+    "n_deviating": 180,
+    "n_voided": 0,
+    "deviating_raw_paper_pnl_usd": 8113.5887,
+    "total_raw_paper_pnl_usd": 6878.6147
+   },
+   "tranche": {
+    "n": 500,
+    "n_deviating": 248,
+    "n_voided": 2,
+    "deviating_raw_paper_pnl_usd": 31107.9125,
+    "total_raw_paper_pnl_usd": 29738.5696
+   },
+   "tranche_protect": {
+    "n": 500,
+    "n_deviating": 244,
+    "n_voided": 0,
+    "deviating_raw_paper_pnl_usd": 10336.531,
+    "total_raw_paper_pnl_usd": 9222.6213
+   },
+   "grad_raw": {
+    "n": 500,
+    "n_deviating": 171,
+    "n_voided": 2,
+    "deviating_raw_paper_pnl_usd": 23648.4229,
+    "total_raw_paper_pnl_usd": 21903.5533
+   },
+   "momentum": {
+    "n": 157,
+    "n_deviating": 0,
+    "n_voided": 0,
+    "deviating_raw_paper_pnl_usd": 0.0,
+    "total_raw_paper_pnl_usd": -13.0567
+   },
+   "ALL": {
+    "n": 2157,
+    "n_deviating": 843,
+    "n_voided": 4,
+    "deviating_raw_paper_pnl_usd": 73206.4551,
+    "total_raw_paper_pnl_usd": 67730.3022
+   }
+  },
+  "gates_honesty_filtered_sensitivity_all_lanes": {
+   "label": "PAPER_honesty_filtered_sensitivity",
+   "n": 1314,
+   "evaluable": true,
+   "expectancy_per_1_usd_cost_adjusted": -0.2233,
+   "expectancy_per_1_usd_raw_no_incremental_costs": -0.1763,
+   "expectancy_bootstrap_ci95_cost_adjusted": {
+    "computable": true,
+    "lo": -0.2972,
+    "hi": -0.142,
+    "resamples": 10000,
+    "seed": 20261130
+   },
+   "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2432,
+   "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2311,
+   "profit_factor_cost_adjusted": 0.5653,
+   "profit_factor_raw_no_incremental_costs": 0.6392,
+   "win_rate_gt_1x_cost_adjusted": 0.242,
+   "win_rate_gt_1x_wilson95": [
+    0.2196,
+    0.2659
+   ],
+   "win_rate_ge_1p5x_cost_adjusted": 0.1446,
+   "win_rate_ge_1p5x_wilson95": [
+    0.1266,
+    0.1646
+   ],
+   "rug_rate_raw_mult_le_0p05x": 0.172,
+   "rug_count": 226,
+   "total_pnl_usd_demo_scale_cost_adjusted": -6364.3644,
+   "total_pnl_usd_100_basis_cost_adjusted": -6364.3644,
+   "max_consecutive_losses": 44,
+   "largest_loss_per_1_usd_cost_adjusted": -1.0998,
+   "out_of_sample": {
+    "method": "chronological 70/30 split by close_ts",
+    "dev_n": 919,
+    "eval_n": 395,
+    "dev_expectancy_per_1_usd": -0.1883,
+    "eval_expectancy_per_1_usd": -0.3047
+   }
+  },
+  "gates_honesty_filtered_sensitivity_by_lane": {
+   "grad_select": {
+    "label": "PAPER_honesty_filtered_grad_select",
+    "n": 320,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.1852,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.1544,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2056,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.1934,
+    "profit_factor_cost_adjusted": 0.6572,
+    "profit_factor_raw_no_incremental_costs": 0.7092,
+    "win_rate_gt_1x_cost_adjusted": 0.2844,
+    "win_rate_gt_1x_wilson95": [
+     0.2377,
+     0.3361
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.1688,
+    "win_rate_ge_1p5x_wilson95": [
+     0.1317,
+     0.2137
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.2156,
+    "rug_count": 69,
+    "total_pnl_usd_demo_scale_cost_adjusted": -1481.7915,
+    "total_pnl_usd_100_basis_cost_adjusted": -1481.7915,
+    "max_consecutive_losses": 15,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 224,
+     "eval_n": 96,
+     "dev_expectancy_per_1_usd": -0.0758,
+     "eval_expectancy_per_1_usd": -0.4404
+    }
+   },
+   "tranche": {
+    "label": "PAPER_honesty_filtered_tranche",
+    "n": 252,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.2463,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.2174,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2652,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2539,
+    "profit_factor_cost_adjusted": 0.4923,
+    "profit_factor_raw_no_incremental_costs": 0.539,
+    "win_rate_gt_1x_cost_adjusted": 0.2103,
+    "win_rate_gt_1x_wilson95": [
+     0.1645,
+     0.2648
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.1032,
+    "win_rate_ge_1p5x_wilson95": [
+     0.0714,
+     0.1469
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.131,
+    "rug_count": 33,
+    "total_pnl_usd_demo_scale_cost_adjusted": -1551.9496,
+    "total_pnl_usd_100_basis_cost_adjusted": -1551.9496,
+    "max_consecutive_losses": 16,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 176,
+     "eval_n": 76,
+     "dev_expectancy_per_1_usd": -0.2492,
+     "eval_expectancy_per_1_usd": -0.2397
+    }
+   },
+   "tranche_protect": {
+    "label": "PAPER_honesty_filtered_tranche_protect",
+    "n": 256,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.2046,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.1742,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2245,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2126,
+    "profit_factor_cost_adjusted": 0.5961,
+    "profit_factor_raw_no_incremental_costs": 0.6465,
+    "win_rate_gt_1x_cost_adjusted": 0.1992,
+    "win_rate_gt_1x_wilson95": [
+     0.1549,
+     0.2524
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.125,
+    "win_rate_ge_1p5x_wilson95": [
+     0.09,
+     0.1711
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.168,
+    "rug_count": 43,
+    "total_pnl_usd_demo_scale_cost_adjusted": -1305.7802,
+    "total_pnl_usd_100_basis_cost_adjusted": -1305.7802,
+    "max_consecutive_losses": 22,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 179,
+     "eval_n": 77,
+     "dev_expectancy_per_1_usd": -0.1458,
+     "eval_expectancy_per_1_usd": -0.3412
+    }
+   },
+   "grad_raw": {
+    "label": "PAPER_honesty_filtered_grad_raw",
+    "n": 329,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.2413,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.2121,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2603,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2489,
+    "profit_factor_cost_adjusted": 0.5734,
+    "profit_factor_raw_no_incremental_costs": 0.6187,
+    "win_rate_gt_1x_cost_adjusted": 0.2736,
+    "win_rate_gt_1x_wilson95": [
+     0.2282,
+     0.3241
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.1793,
+    "win_rate_ge_1p5x_wilson95": [
+     0.1417,
+     0.2244
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.2432,
+    "rug_count": 80,
+    "total_pnl_usd_demo_scale_cost_adjusted": -1984.5471,
+    "total_pnl_usd_100_basis_cost_adjusted": -1984.5471,
+    "max_consecutive_losses": 44,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0059,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 230,
+     "eval_n": 99,
+     "dev_expectancy_per_1_usd": -0.2501,
+     "eval_expectancy_per_1_usd": -0.2209
+    }
+   },
+   "momentum": {
+    "label": "PAPER_honesty_filtered_momentum",
+    "n": 157,
+    "evaluable": true,
+    "expectancy_per_1_usd_cost_adjusted": -0.2567,
+    "expectancy_per_1_usd_raw_no_incremental_costs": -0.0832,
+    "expectancy_bootstrap_ci95_cost_adjusted": {
+     "computable": false,
+     "reason": "not computed for this series"
+    },
+    "expectancy_sensitivity_fees_reapplied_per_1_usd": -0.2788,
+    "expectancy_sensitivity_exit_haircut_per_1_usd": -0.2641,
+    "profit_factor_cost_adjusted": 0.37,
+    "profit_factor_raw_no_incremental_costs": 0.7037,
+    "win_rate_gt_1x_cost_adjusted": 0.2102,
+    "win_rate_gt_1x_wilson95": [
+     0.1538,
+     0.2805
+    ],
+    "win_rate_ge_1p5x_cost_adjusted": 0.121,
+    "win_rate_ge_1p5x_wilson95": [
+     0.0789,
+     0.1813
+    ],
+    "rug_rate_raw_mult_le_0p05x": 0.0064,
+    "rug_count": 1,
+    "total_pnl_usd_demo_scale_cost_adjusted": -40.296,
+    "total_pnl_usd_100_basis_cost_adjusted": -40.296,
+    "max_consecutive_losses": 16,
+    "largest_loss_per_1_usd_cost_adjusted": -1.0998,
+    "out_of_sample": {
+     "method": "chronological 70/30 split by close_ts",
+     "dev_n": 109,
+     "eval_n": 48,
+     "dev_expectancy_per_1_usd": -0.2169,
+     "eval_expectancy_per_1_usd": -0.347
+    }
+   }
+  },
+  "honesty_note": "the as recorded paper figures carry the same stale price defect as the demo: 843 of 2,157 paper closes are deviating and their raw paper P&L exceeds the total raw paper P&L, so the headline paper expectancy is entirely the defect. The honesty filtered sensitivity above removes the deviating and voided closes. Momentum has no deviating closes and is the only lane whose as recorded figures are unaffected by the defect.",
+  "equity_curves_by_lane": {
+   "grad_select": {
+    "label": "PAPER_grad_select",
+    "start_equity_usd": 31965.5509,
+    "final_equity_usd": 38198.1917,
+    "peak_equity_usd": 39321.706,
+    "max_drawdown_pct": 2.8572,
+    "max_drawdown_usd": 1123.5143,
+    "equity_went_negative": false,
+    "ruin_date_utc": null,
+    "ruin_note": null,
+    "worst_day_utc": "2026-11-15",
+    "worst_day_loss_pct_of_start_of_day_equity": -1.0205,
+    "worst_day_loss_pct_of_starting_bankroll": -1.244,
+    "daily_pnl_usd": {
+     "2026-11-09": -67.1304,
+     "2026-11-10": 378.4336,
+     "2026-11-11": 1892.086,
+     "2026-11-12": 3500.1209,
+     "2026-11-13": 886.9322,
+     "2026-11-14": 408.5823,
+     "2026-11-15": -397.6435,
+     "2026-11-16": -139.8301,
+     "2026-11-17": -88.54,
+     "2026-11-19": -78.976,
+     "2026-11-20": -13.4356,
+     "2026-11-21": -47.9587
+    },
+    "bankroll_start_usd": 100.0,
+    "ledger_bankroll_now_usd": 38844.165628,
+    "window_start_equity_usd": 31965.5509,
+    "window_start_method": "ledger bankroll now minus the raw P&L of the retained window closes; increments are cost adjusted, so the level is overstated by the pre window cost drag",
+    "note": "cumulative sum in close order per lane; NOT a portfolio simulation (concurrent positions not modeled)"
+   },
+   "tranche": {
+    "label": "PAPER_tranche",
+    "start_equity_usd": 12554.3652,
+    "final_equity_usd": 40971.3409,
+    "peak_equity_usd": 40971.3409,
+    "max_drawdown_pct": 2.4032,
+    "max_drawdown_usd": 482.6468,
+    "equity_went_negative": false,
+    "ruin_date_utc": null,
+    "ruin_note": null,
+    "worst_day_utc": "2026-11-13",
+    "worst_day_loss_pct_of_start_of_day_equity": -1.8204,
+    "worst_day_loss_pct_of_starting_bankroll": -2.8789,
+    "daily_pnl_usd": {
+     "2026-11-10": 2827.2529,
+     "2026-11-11": 1451.6445,
+     "2026-11-12": 3021.2746,
+     "2026-11-13": -361.4302,
+     "2026-11-14": 289.0626,
+     "2026-11-15": -57.7015,
+     "2026-11-16": -51.5998,
+     "2026-11-17": -30.0445,
+     "2026-11-18": -41.765,
+     "2026-11-19": 349.4796,
+     "2026-11-20": 101.2982,
+     "2026-11-21": -0.6699,
+     "2026-11-22": 12667.8143,
+     "2026-11-23": -43.1574,
+     "2026-11-24": 8037.6026,
+     "2026-11-25": -15.8721,
+     "2026-11-26": -15.6094,
+     "2026-11-27": 22.0729,
+     "2026-11-28": 267.3234
+    },
+    "bankroll_start_usd": 500.0,
+    "ledger_bankroll_now_usd": 42292.934769,
+    "window_start_equity_usd": 12554.3652,
+    "window_start_method": "ledger bankroll now minus the raw P&L of the retained window closes; increments are cost adjusted, so the level is overstated by the pre window cost drag",
+    "note": "cumulative sum in close order per lane; NOT a portfolio simulation (concurrent positions not modeled)"
+   },
+   "tranche_protect": {
+    "label": "PAPER_tranche_protect",
+    "start_equity_usd": 4376.6524,
+    "final_equity_usd": 12886.2461,
+    "peak_equity_usd": 12953.5988,
+    "max_drawdown_pct": 5.8669,
+    "max_drawdown_usd": 750.758,
+    "equity_went_negative": false,
+    "ruin_date_utc": null,
+    "ruin_note": null,
+    "worst_day_utc": "2026-11-14",
+    "worst_day_loss_pct_of_start_of_day_equity": -1.8841,
+    "worst_day_loss_pct_of_starting_bankroll": -5.4028,
+    "daily_pnl_usd": {
+     "2026-11-10": 3731.38,
+     "2026-11-11": 1492.2295,
+     "2026-11-12": 2781.3047,
+     "2026-11-13": 168.704,
+     "2026-11-14": -236.4605,
+     "2026-11-15": -56.4785,
+     "2026-11-16": -89.6922,
+     "2026-11-17": -29.6466,
+     "2026-11-18": -50.6711,
+     "2026-11-19": -3.7062,
+     "2026-11-20": 854.4961,
+     "2026-11-21": -28.3791,
+     "2026-11-22": -23.4864
+    },
+    "bankroll_start_usd": 500.0,
+    "ledger_bankroll_now_usd": 13599.273657,
+    "window_start_equity_usd": 4376.6524,
+    "window_start_method": "ledger bankroll now minus the raw P&L of the retained window closes; increments are cost adjusted, so the level is overstated by the pre window cost drag",
+    "note": "cumulative sum in close order per lane; NOT a portfolio simulation (concurrent positions not modeled)"
+   },
+   "grad_raw": {
+    "label": "PAPER_grad_raw",
+    "start_equity_usd": 20685.2674,
+    "final_equity_usd": 41498.7831,
+    "peak_equity_usd": 41534.4304,
+    "max_drawdown_pct": 4.2553,
+    "max_drawdown_usd": 881.6318,
+    "equity_went_negative": false,
+    "ruin_date_utc": null,
+    "ruin_note": null,
+    "worst_day_utc": "2026-11-09",
+    "worst_day_loss_pct_of_start_of_day_equity": -2.5777,
+    "worst_day_loss_pct_of_starting_bankroll": -2.5777,
+    "daily_pnl_usd": {
+     "2026-11-09": -533.2101,
+     "2026-11-10": 157.6243,
+     "2026-11-11": 2265.6346,
+     "2026-11-12": 2606.8765,
+     "2026-11-13": 540.1815,
+     "2026-11-14": -195.3197,
+     "2026-11-15": -69.1157,
+     "2026-11-16": -73.7862,
+     "2026-11-17": -13.142,
+     "2026-11-18": -30.5152,
+     "2026-11-19": 275.9588,
+     "2026-11-20": -9.7014,
+     "2026-11-21": 5.3409,
+     "2026-11-22": 12352.4112,
+     "2026-11-23": 63.6231,
+     "2026-11-24": 3506.3024,
+     "2026-11-25": -8.3613,
+     "2026-11-27": -13.3749,
+     "2026-11-28": -13.9111
+    },
+    "bankroll_start_usd": 100.0,
+    "ledger_bankroll_now_usd": 42588.820664,
+    "window_start_equity_usd": 20685.2674,
+    "window_start_method": "ledger bankroll now minus the raw P&L of the retained window closes; increments are cost adjusted, so the level is overstated by the pre window cost drag",
+    "note": "cumulative sum in close order per lane; NOT a portfolio simulation (concurrent positions not modeled)"
+   },
+   "momentum": {
+    "label": "PAPER_momentum",
+    "start_equity_usd": 96.9997,
+    "final_equity_usd": 56.7037,
+    "peak_equity_usd": 96.9997,
+    "max_drawdown_pct": 41.7168,
+    "max_drawdown_usd": 40.4652,
+    "equity_went_negative": false,
+    "ruin_date_utc": null,
+    "ruin_note": null,
+    "worst_day_utc": "2026-11-19",
+    "worst_day_loss_pct_of_start_of_day_equity": -6.0794,
+    "worst_day_loss_pct_of_starting_bankroll": -4.5475,
+    "daily_pnl_usd": {
+     "2026-10-23": -0.6186,
+     "2026-10-24": -2.0402,
+     "2026-10-25": 0.781,
+     "2026-10-26": -1.6532,
+     "2026-10-27": -0.5658,
+     "2026-10-28": -0.5839,
+     "2026-10-29": -2.3237,
+     "2026-10-30": -0.221,
+     "2026-10-31": -1.7567,
+     "2026-11-01": -0.6029,
+     "2026-11-02": -0.9624,
+     "2026-11-03": -1.8989,
+     "2026-11-04": -0.6658,
+     "2026-11-05": -3.1614,
+     "2026-11-06": 2.9568,
+     "2026-11-07": -3.4616,
+     "2026-11-08": 0.3207,
+     "2026-11-09": -0.0426,
+     "2026-11-10": -1.36,
+     "2026-11-11": 3.2092,
+     "2026-11-12": -1.7206,
+     "2026-11-13": -1.0295,
+     "2026-11-14": -0.8969,
+     "2026-11-15": -2.639,
+     "2026-11-17": -2.5549,
+     "2026-11-18": -0.9499,
+     "2026-11-19": -4.4111,
+     "2026-11-20": -2.4386,
+     "2026-11-21": -0.192,
+     "2026-11-22": -0.2288,
+     "2026-11-23": -1.9868,
+     "2026-11-24": -1.9001,
+     "2026-11-25": -0.89,
+     "2026-11-27": -1.2873,
+     "2026-11-28": -1.7124,
+     "2026-11-29": -0.807
+    },
+    "bankroll_start_usd": 100.0,
+    "ledger_bankroll_now_usd": 83.942958,
+    "window_start_equity_usd": 96.9997,
+    "window_start_method": "ledger bankroll now minus the raw P&L of the retained window closes; increments are cost adjusted, so the level is overstated by the pre window cost drag",
+    "note": "cumulative sum in close order per lane; NOT a portfolio simulation (concurrent positions not modeled)"
+   }
+  },
+  "equity_curve_all_lanes_100_basis": {
+   "label": "PAPER_all_lanes",
+   "start_equity_usd": 69678.8356,
+   "final_equity_usd": 133611.2656,
+   "peak_equity_usd": 133627.0624,
+   "max_drawdown_pct": 2.5841,
+   "max_drawdown_usd": 2531.5633,
+   "equity_went_negative": false,
+   "ruin_date_utc": null,
+   "ruin_note": null,
+   "worst_day_utc": "2026-11-09",
+   "worst_day_loss_pct_of_start_of_day_equity": -0.8618,
+   "worst_day_loss_pct_of_starting_bankroll": -0.8616,
+   "daily_pnl_usd": {
+    "2026-10-23": -0.6186,
+    "2026-10-24": -2.0402,
+    "2026-10-25": 0.781,
+    "2026-10-26": -1.6532,
+    "2026-10-27": -0.5658,
+    "2026-10-28": -0.5839,
+    "2026-10-29": -2.3237,
+    "2026-10-30": -0.221,
+    "2026-10-31": -1.7567,
+    "2026-11-01": -0.6029,
+    "2026-11-02": -0.9624,
+    "2026-11-03": -1.8989,
+    "2026-11-04": -0.6658,
+    "2026-11-05": -3.1614,
+    "2026-11-06": 2.9568,
+    "2026-11-07": -3.4616,
+    "2026-11-08": 0.3207,
+    "2026-11-09": -600.3831,
+    "2026-11-10": 7093.3309,
+    "2026-11-11": 7104.8038,
+    "2026-11-12": 11907.856,
+    "2026-11-13": 1233.3581,
+    "2026-11-14": 264.9676,
+    "2026-11-15": -583.5782,
+    "2026-11-16": -354.9082,
+    "2026-11-17": -163.928,
+    "2026-11-18": -123.9012,
+    "2026-11-19": 538.3449,
+    "2026-11-20": 930.2187,
+    "2026-11-21": -71.8587,
+    "2026-11-22": 24996.5104,
+    "2026-11-23": 18.4789,
+    "2026-11-24": 11542.005,
+    "2026-11-25": -25.1234,
+    "2026-11-26": -15.6094,
+    "2026-11-27": 7.4108,
+    "2026-11-28": 251.6999,
+    "2026-11-29": -0.807
+   },
+   "window_start_equity_usd": 69678.8356,
+   "note": "aggregate cumulative sum across lanes on the summed window start equity; lanes have different stakes (25 USD grad, 1 USD momentum) and their retained windows start on different dates, so the per lane curves are the cleaner read"
+  }
+ },
+ "limitations": [
+  "Nov 2 to 4 individual closes do not survive anywhere: 76 funded closes, net +26.3202 USD, 17 wins are known only as aggregates from the replay JSON end state; their residue is unbounded and they cannot enter any gate series.",
+  "Nov 4 to 9 residue is bounded, not exact: the 762 unclassifiable funded closes carry residue inside [-1,604.66, +4,058.86] USD. Series A keeps those closes; series S drops them. The full honest net of all 2,059 funded closes is therefore not exactly derivable; the verified retained distinct net is -2,121.88 USD on 717 closes.",
+  "The demo CSVs carry no entry timestamps, so no true portfolio simulation (concurrent positions, fail closed entries) is possible from them; the 100 USD basis curves are cumulative sums in close order.",
+  "Route failure 1 percent entry and exit is treated in expectation, not as a proceeds haircut, per the Stage A engine semantics; a 1 percent exit haircut sensitivity is reported alongside.",
+  "Paper P&L already embeds the 125 bps per leg venue fees (verified median leg factor 0.97516); fees are not applied a second time in the primary cost adjustment. A fees re applied sensitivity bounds that choice.",
+  "The demo mirror did not use a constant 0.4 scale: 32 funded closes on Nov 16 to 17 ran at scale 2.0 and 6 on Nov 22 at scale 0.8. Demo scale USD figures use each row own scale; per 1 USD figures are unaffected.",
+  "The export stated retained honest net -2,114.75 USD double counts the Nov 13 18:08:22 UTC boundary close (+7.1372 USD), which appears in both source files; the distinct row total is -2,121.88 USD. The task brief figure of 75 missing Nov 2 to 4 closes is the same double count: the correct distinct count is 76.",
+  "Slippage, impact and failure rates are Stage A scenario assumptions, not measured fills.",
+  "The is_entry_price_excluded source function is not in the export (it lived in the owner Forex agent repo, absent from this VM). The deviation rule used here was derived from the exported rows themselves and reproduces the owner Nov 9 to 13 residue and the last 500 residue exactly, which is the verification that matters.",
+  "Series A keeps the unclassifiable Nov 4 to 9 window at face value; its expectancy and profit factor point estimate passes do not survive the bounded residue range reported under task3 series_a_honest_range.",
+  "Paper lane equity curves start at the implied window start equity (ledger bankroll now minus the raw P&L of the retained window closes); increments are cost adjusted, so the level is overstated by the unobservable pre window cost drag.",
+  "Booked totals (+17,696.20 USD net, 1,022 wins) are never presented as performance anywhere in this bundle; the BOOKED contrast series exists only to display the distortion."
+ ]
+}

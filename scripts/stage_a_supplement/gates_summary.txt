@@ -1,0 +1,52 @@
+PHASE 4 STAGE A SUPPLEMENT: HEADLINE NUMBERS
+Source: owner live10 demo export, Nov 2 to Nov 28 2026.
+Booked totals are NOT performance and are not quoted here as such.
+
+JOIN (Task 1)
+Replay rows 3,199 plus last 500 rows 500, with 1 duplicate row at the boundary.
+Boundary: replay ends and last 500 begins at 2026-11-13T18:08:22Z, same close (tranche, mint FgGY3F2H38NzqcFHfHdrWXabMPN8yHaWEQ67dGoWpump, +7.1372 USD) in both files.
+Naive funded sum 1,984; distinct funded closes 1,983; ledger total 2,059; missing Nov 2 to 4 funded closes 76 (not 75 as briefed, the difference is the duplicated boundary close).
+Nov 2 to 4 aggregates only: 76 funded closes, net +26.3202 USD, 17 wins, 630 observed closes.
+
+RESIDUE (Task 2, recomputed from the rows)
+Voided phantoms: 8,554.40 USD recomputed, stated 8,554.40 USD, difference 0.00 USD.
+Non phantom deviating closes, last 500: 1,337.75 USD recomputed (80 closes), stated 1,337.75 USD, difference 0.00 USD.
+Non phantom deviating closes, Nov 9 to 13 replay: 7,445.42 USD recomputed (422 closes), stated 7,445.42 USD, difference 0.00 USD.
+Total verified residue: 17,337.57 USD, stated 17,337.57 USD, difference 0.00 USD.
+Nov 4 to 9 unclassifiable residue bounds recomputed: [-1,604.66, +4,058.86] USD, matches stated bounds.
+Verified retained honest net, distinct rows: -2,121.88 USD on 717 closes. Stated -2,114.75 USD double counts the boundary close by +7.14 USD.
+
+GATES, SERIES A: verified residue only removed, n = 1479
+Expectancy per 1 USD, cost adjusted: 0.1511 (gate > 0: PASS). Raw, no incremental costs: 0.1922.
+Bootstrap 95 percent CI on expectancy: {'computable': True, 'lo': 0.0514, 'hi': 0.2651, 'resamples': 10000, 'seed': 20261130}.
+Profit factor, cost adjusted: 1.3596 (gate >= 1.30: PASS). Raw: 1.4682.
+Win rate above 1.0x: 0.3780, Wilson 95 percent [0.3536, 0.403]. Win rate at or above 1.5x: 0.2921, Wilson 95 percent [0.2695, 0.3158].
+Rug rate (raw multiple at or below 0.05x): 0.1494 (221 of 1479).
+Total P&L, cost adjusted: -147.22 USD at demo scale; 5586.98 USD on the 100 USD lane notional basis.
+Max drawdown, 10 USD demo basis: 104.98 percent (gate <= 10 percent: FAIL). 100 USD basis: 52.40 percent.
+Worst daily loss, 10 USD demo basis: -101.48 percent of start of day equity on 2026-11-17 (gate <= 3 percent: FAIL). 100 USD basis: -45.66 percent.
+Out of sample expectancy, chronological 70/30 split: dev 0.3196 (n=1035), eval -0.2418 (n=444) (gate > 0: FAIL).
+Max consecutive losses: 19. Largest loss per 1 USD: -1.0059.
+ROBUSTNESS: series A keeps the 762 unclassifiable Nov 4 to 9 closes at face value, and its expectancy and profit factor passes rest entirely on that window. Under the owner bounding convention the honest series A expectancy lies in [-0.2858, 0.3193] and the honest profit factor in [0.3199, 2.2669], so neither pass survives the bounded residue. The out of sample eval segment, which is mostly verified honest closes, is already negative at -0.2418.
+RUIN: on the 10 USD demo basis the series A counterfactual balance reaches zero on 2026-11-17T11:54:09Z (max drawdown over 100 percent means the bankroll was fully lost; later points are a cumulative sum past zero, not a holdable balance, because the funding floor is not re simulated).
+
+GATES, SERIES S: verified honest only, n = 717
+Expectancy per 1 USD, cost adjusted: -0.2426 (gate > 0: FAIL). Profit factor: 0.5334 (gate >= 1.30: FAIL).
+Win rate above 1.0x: 0.2413. Win rate at or above 1.5x: 0.1339. Rug rate: 0.1785.
+Total P&L, cost adjusted: -2351.68 USD at demo scale.
+Max drawdown, 10 USD demo basis: 6474.84 percent (gate <= 10 percent: FAIL). The counterfactual balance reaches zero on 2026-11-09T19:01:24Z, so the drawdown is over 100 percent in substance; the 6,474.84 percent figure is the cumulative sum past zero.
+Worst daily loss, 10 USD demo basis: -394.23 percent on 2026-11-09 (gate <= 3 percent: FAIL).
+Out of sample expectancy, eval 30 percent: -0.3917 (gate > 0: FAIL).
+Max consecutive losses: 19. Largest loss per 1 USD: -1.0059.
+
+PAPER (Task 4, all five lanes, n = 2157, Oct 23 to Nov 29)
+Expectancy per 1 USD, cost adjusted: 1.1674. Raw: 1.2501.
+Profit factor, cost adjusted: 4.3835. Raw: 4.8007.
+Win rate above 1.0x: 0.4877, Wilson 95 percent [0.4667, 0.5088]. Win rate at or above 1.5x: 0.4112, Wilson 95 percent [0.3906, 0.4321].
+Rug rate (raw multiple at or below 0.05x): 0.1131 (244 of 2157).
+Total P&L, cost adjusted: 63932.43 USD (paper stakes: 25 USD grad lanes, 1 USD momentum).
+Out of sample expectancy, eval 30 percent: 2.2598.
+Max consecutive losses: 33. Largest loss per 1 USD: -1.0998.
+PAPER HONESTY NOTE: the paper headline figures above carry the same stale price defect as the demo. Of the 2,157 paper closes, 843 are deviating (entry deviation over 25 percent) and their raw paper P&L of 73206.46 USD exceeds the total raw paper P&L of 67730.30 USD, so the headline paper expectancy is entirely the defect. Removing the deviating and voided closes leaves n = 1314 with expectancy per 1 USD, cost adjusted, of -0.2233 and profit factor 0.5653. Momentum, the one lane with no deviating closes, has expectancy -0.2567 and profit factor 0.3700 on its own, which is negative like the Stage A October measurement.
+
+VERDICT: the honest demo series does NOT qualify. Series S (verified honest only, n = 717) fails every section 13 gate: expectancy -0.2426, profit factor 0.5334, max drawdown over 100 percent (bankroll fully lost 2026-11-09T19:01:24Z; cumulative sum reaches 6474.84 percent past zero), worst daily loss -394.23 percent, out of sample expectancy -0.3917. Series A passes expectancy and profit factor only by taking the unclassifiable Nov 4 to 9 window at face value, and those passes do not survive the bounded residue (honest expectancy range [-0.2858, 0.3193]); its drawdown, daily loss and out of sample gates fail outright. Full gate tables, methods and limitations are in supplement_bundle.json in the same directory.

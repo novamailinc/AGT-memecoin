@@ -110,10 +110,32 @@ def test_stage_b_config_matches_funding_decision():
     assert gates["max_total_exposure_usd"] == 100
     assert config["verdict_rule"]["active"] is True
     assert config["verdict_rule"]["sample_closes"] == 100
+    assert "QUALIFYING" in config["verdict_rule"]["rule"]
+    fix = config["entry_price_fix"]
+    assert fix["active"] is True
+    assert fix["requote_max_age_s"] == 30
+    assert fix["exclude_deviation_pct"] == 25.0
     env = config["env"]
     assert env["PAPER_ACCOUNT_GATES_ENABLED"] == "1"
     assert env["PAPER_ACCOUNT_START"] == "100"
     assert env["FOREX_AGENT_HOME"] == STAGE_B_HOME
+
+
+def test_entry_price_fix_constants_match_config():
+    """The Nov 28 entry-price fix: the code constants are the source
+    of truth; the Stage B config documents the same numbers."""
+    from daemon.launch_scanner import entry_requote as er
+    with open(CONFIG_PATH, encoding="utf-8") as fh:
+        config = json.load(fh)
+    fix = config["entry_price_fix"]
+    assert er.ENTRY_REQUOTE_MAX_AGE_S == fix["requote_max_age_s"]
+    assert er.ENTRY_PRICE_EXCLUDE_PCT == fix["exclude_deviation_pct"]
+    grad_src = open(os.path.join(
+        REPO_ROOT, "daemon", "launch_scanner", "grad.py"),
+        encoding="utf-8").read()
+    assert "_entry_requote(mint" in grad_src
+    assert "is_entry_price_excluded" in grad_src
+    assert "n_excluded_deviation" in grad_src
 
 
 def test_paper_account_funds_25_and_refuses_125(tmp_path):

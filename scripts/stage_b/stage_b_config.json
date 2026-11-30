@@ -1,1 +1,88 @@
-{"authority":"Zenas ordered the Stage B live-market demo started 2026-11-30; that order lifts the 2026-11-27 demo deferral. Simulated capital only. Stage C is NOT started.","design_correction_gates_on":{"code":"daemon/launch_scanner/paper_account.py _try_debit: with gates off every entry is refused ('mandatory gates off; entry blocked fail-closed'). grad.py:1559 also passes max_price_impact_pct() into the demo fill, and demo_fill._preflight refuses when the impact cap or the max data age is unset. So the brief's 'gates stay OFF' premise cannot trade at all in current code; the correction is gates ON with the section 13 numbers as the thresholds (daily loss $3.00, drawdown 10%, exposure 100%, 4 simultaneous, $100 total exposure, $25 per-token exposure, 120s data age, 5% price impact). The supervisor enforces the same section 13 numbers as a second layer. Proven by execution: with these env vars a $25 debit succeeds and a $125 debit is refused (see tests/test_stage_b_demo.py).","correction":"PAPER_ACCOUNT_GATES_ENABLED=1 with section 13 thresholds as env vars. Recorded explicitly, never silently.","evidence":"Probe 2026-11-30: gates off -> debit 25 refused 'mandatory gates off'; gates on + thresholds -> debit 25 ok, debit 125 refused 'spendable cash $75.00 < stake $125.00'."},"driver":{"description":"The real October driver: 5s loop, PumpPortal migration WebSocket primary + GeckoTerminal newest-pools backfill every 60s, DexScreener pricing, exit polling, heartbeat thread.","not_running":["daemon/grad_cycle.py (draft, started by nothing)","daemon/supervisor.py (forex state library, starts nothing)","scripts/supervisor roster (would start every lane plus the deadlocked Live10 mirror against the same $100 account)","scripts/live10-demo-mirror (deadlocked by design, superseded by this funding decision)","intelligence daemon (feeds fusion only; not on the trade-loop path)","MainnetExecutor / execution_seam (no live execution path; demo terminates at SimulationExecutor)"],"trader":"scripts/grad-select-trader"},"entry_gate_and_exit_ladder":{"entry":"grad_select evidence filters only: serial deployers (>=3 launches/24h rejected), fast curve through few trades (TTG <= 1h and <= 250 curve signatures), canonical pools only, copycat tickers (>=3 same-ticker launches/24h rejected). NO safety gate, NO veto, by design. 10-minute graduation window (MAX_GRAD_AGE_S 600). One entry per mint ever.","exit_ladder":"50% at 2x, 25% at 3x, final 25% on 30% trailing stop armed at 1.5x peak, -50% hard stop, 24h time stop.","source":"Live constants in daemon/launch_scanner/grad.py (LEG_A/B/C, HARD_STOP_MULT 0.50, TIME_STOP_H 24) and Stage A report strand 2."},"env":{"AGT_GRAD_CYCLE_ENABLED":"unset (legacy loop runs)","FOREX_AGENT_HOME":"/home/hatch/.forex-agent-stage-b","PAPER_ACCOUNT_GATES_ENABLED":"1","PAPER_ACCOUNT_MAX_DAILY_LOSS_USD":"3.00","PAPER_ACCOUNT_MAX_DATA_AGE_S":"120","PAPER_ACCOUNT_MAX_DRAWDOWN_PCT":"10","PAPER_ACCOUNT_MAX_EXPOSURE_PCT":"100","PAPER_ACCOUNT_MAX_POSITIONS":"4","PAPER_ACCOUNT_MAX_PRICE_IMPACT_PCT":"5","PAPER_ACCOUNT_MAX_SIMULTANEOUS":"4","PAPER_ACCOUNT_MAX_TOKEN_EXPOSURE_USD":"25","PAPER_ACCOUNT_MAX_TOTAL_EXPOSURE_USD":"100","PAPER_ACCOUNT_START":"100","PYTHONPATH":"<repo root>"},"funding_model":{"bankroll_usd":100.0,"max_simultaneous_positions":4,"max_total_exposure_usd":100.0,"model":"lane-notional","reason":"The $10 build-time testing balance (owner_config demo_starting_balance_usd=10.0) cannot fund a single $25 lane trade: paper_account.try_debit refuses any $25 debit against $10 cash, proven by execution in the Stage A report. The Live10 mirror is deadlocked by design (SHARE_START 2.50 < MIN_BALANCE 10.00) and is NOT run. The lane-notional model ($100 bankroll, $25 stakes) is the only operable model in the code. Decided under Zenas's blanket authorization for Stage B; the $10 balance stays as recorded history and does not fund this demo.","stake_usd":25.0},"gates_section_13":{"daily_loss_max_pct":3.0,"daily_loss_max_usd":3.0,"enforcement":"Two layers with the same numbers. (1) Paper-account gates, inside the debit lock: PAPER_ACCOUNT_GATES_ENABLED=1 with the section 13 thresholds as env vars (see design_correction_gates_on). (2) Supervisor polls every 2s from the paper-account ledger plus DexScreener marks. Daily realized loss worse than -$3.00 or drawdown worse than -10% stops the trader with no restart and writes run/stage-b/gate_breach.json. A gate input that is unavailable fails closed (entries stop) and is reported, never invented.","max_drawdown_pct":10.0,"max_drawdown_usd":10.0,"max_simultaneous_positions":4,"max_total_exposure_usd":100.0},"home":"/home/hatch/.forex-agent-stage-b","market_data":{"rpc_providers":"Helius 1/2/3, Alchemy, Chainstack are NOT on the trade-loop path (the October bot never used them; they feed the intelligence daemon only). No daemon-usable keys exist on this VM (no env vars, no key files; verified boolean only). Health is re-verified by scripts/rpc_health_check.py and covered going forward by the 6-hour rpc-health-watch cron.","trade_loop":"Free public endpoints only: PumpPortal migration WebSocket, GeckoTerminal newest pools, DexScreener pricing, Jupiter api.jup.ag swap/v1 quotes (verified live 200; the old quote-api.jup.ag v6 host is dead and the client already uses api.jup.ag)."},"mode":"stage-b-demo","qualification_target":{"calendar_days":30,"completed_trades":500,"gates":"section 13 as written: expectancy > 0, profit factor >= 1.30, max drawdown <= 10%, daily loss <= 3%, zero critical risk bypasses, unexplained losses classified, out-of-sample positive expectancy."},"started":"2026-11-30","technical_guarantee":"No call chain from any paper/demo path to signing or submission code. Simulated fills go through broker.memecoin.execution.SimulationExecutor via daemon/launch_scanner/demo_fill.py; demo_fill imports only SOL_MINT and DEFAULT_PRIORITY_FEE_LAMPORTS (constants) from mainnet_executor. execution_seam.py is imported by no lane or trader. Arming a live send would need all five conditions together: a new live path module, a MainnetExecutor built with a real key provider and RPC URL then armed via arm_live(), a deployment marker at FOREX_AGENT_HOME/live/deployment.json (absent under the stage-b home), qualification registry plus owner admission, and a deliberate code change swapping the executor. None of those exists in this demo. Proven by tests/test_stage_b_demo.py.","telegram":{"confirmation_cards":"Disabled for this demo by absence of any credential: no Telegram env vars, no bot token file on this VM, and the Telegram Bot provider was disconnected 2026-11-27. The lane's card senders fail soft (no token file under the stage-b home) and nothing is sent to Telegram. Do not message Zenas on every 2x without asking."},"verdict_rule":{"active":true,"consequence":"The demo may halt at 100 closes by design if expectancy is not positive. Reaching 500 trades then needs a strategy change (directive section 14) or Zenas's word.","rule":"At 100 closes, if mean pnl per close is at most 0, grad.py _verdict_check halts the lane permanently via killswitch (human-only re-enable). NOT weakened or disabled.","sample_closes":100}}
+{
+  "authority": "Zenas ordered the Stage B live-market demo started 2026-11-30; that order lifts the 2026-11-27 demo deferral. Simulated capital only. Stage C is NOT started.",
+  "design_correction_gates_on": {
+    "code": "daemon/launch_scanner/paper_account.py _try_debit: with gates off every entry is refused ('mandatory gates off; entry blocked fail-closed'). grad.py:1559 also passes max_price_impact_pct() into the demo fill, and demo_fill._preflight refuses when the impact cap or the max data age is unset. So the brief's 'gates stay OFF' premise cannot trade at all in current code; the correction is gates ON with the section 13 numbers as the thresholds (daily loss $3.00, drawdown 10%, exposure 100%, 4 simultaneous, $100 total exposure, $25 per-token exposure, 120s data age, 5% price impact). The supervisor enforces the same section 13 numbers as a second layer. Proven by execution: with these env vars a $25 debit succeeds and a $125 debit is refused (see tests/test_stage_b_demo.py).",
+    "correction": "PAPER_ACCOUNT_GATES_ENABLED=1 with section 13 thresholds as env vars. Recorded explicitly, never silently.",
+    "evidence": "Probe 2026-11-30: gates off -> debit 25 refused 'mandatory gates off'; gates on + thresholds -> debit 25 ok, debit 125 refused 'spendable cash $75.00 < stake $125.00'."
+  },
+  "driver": {
+    "description": "The real October driver: 5s loop, PumpPortal migration WebSocket primary + GeckoTerminal newest-pools backfill every 60s, DexScreener pricing, exit polling, heartbeat thread.",
+    "not_running": [
+      "daemon/grad_cycle.py (draft, started by nothing)",
+      "daemon/supervisor.py (forex state library, starts nothing)",
+      "scripts/supervisor roster (would start every lane plus the deadlocked Live10 mirror against the same $100 account)",
+      "scripts/live10-demo-mirror (deadlocked by design, superseded by this funding decision)",
+      "intelligence daemon (feeds fusion only; not on the trade-loop path)",
+      "MainnetExecutor / execution_seam (no live execution path; demo terminates at SimulationExecutor)"
+    ],
+    "trader": "scripts/grad-select-trader"
+  },
+  "entry_gate_and_exit_ladder": {
+    "entry": "grad_select evidence filters only: serial deployers (>=3 launches/24h rejected), fast curve through few trades (TTG <= 1h and <= 250 curve signatures), canonical pools only, copycat tickers (>=3 same-ticker launches/24h rejected). NO safety gate, NO veto, by design. 10-minute graduation window (MAX_GRAD_AGE_S 600). One entry per mint ever.",
+    "exit_ladder": "50% at 2x, 25% at 3x, final 25% on 30% trailing stop armed at 1.5x peak, -50% hard stop, 24h time stop.",
+    "source": "Live constants in daemon/launch_scanner/grad.py (LEG_A/B/C, HARD_STOP_MULT 0.50, TIME_STOP_H 24) and Stage A report strand 2."
+  },
+  "entry_price_fix": {
+    "active": true,
+    "built": "2026-11-30",
+    "exclude_deviation_pct": 25.0,
+    "requote_max_age_s": 30,
+    "rule": "Every entry re-quotes a fresh live price (Jupiter price v3 first, fresh tape re-read second) with 30s freshness, stamped as entry_features.requote on the trade record; no live quote refuses the entry fail-closed; a live quote deviating over 25 percent from the quoted price refuses the entry; closes proven deviating over 25 percent are auto-excluded from the 100-close qualification sample in grad.py _verdict_check. Enforced in code (daemon/launch_scanner/entry_requote.py, grad.py); this section documents it, it does not configure it.",
+    "source": "Nov 28 entry-price fix, built into the live repo 2026-11-30 after the Phase 4 Stage A supplement found it enforced nowhere. The running demo picks it up on its next restart; the supervisor relaunches the trader only when it is dead or its heartbeat is stale, so the fix reaches the live demo at the next watchdog relaunch, not mid-run."
+  },
+  "env": {
+    "AGT_GRAD_CYCLE_ENABLED": "unset (legacy loop runs)",
+    "FOREX_AGENT_HOME": "/home/hatch/.forex-agent-stage-b",
+    "PAPER_ACCOUNT_GATES_ENABLED": "1",
+    "PAPER_ACCOUNT_MAX_DAILY_LOSS_USD": "3.00",
+    "PAPER_ACCOUNT_MAX_DATA_AGE_S": "120",
+    "PAPER_ACCOUNT_MAX_DRAWDOWN_PCT": "10",
+    "PAPER_ACCOUNT_MAX_EXPOSURE_PCT": "100",
+    "PAPER_ACCOUNT_MAX_POSITIONS": "4",
+    "PAPER_ACCOUNT_MAX_PRICE_IMPACT_PCT": "5",
+    "PAPER_ACCOUNT_MAX_SIMULTANEOUS": "4",
+    "PAPER_ACCOUNT_MAX_TOKEN_EXPOSURE_USD": "25",
+    "PAPER_ACCOUNT_MAX_TOTAL_EXPOSURE_USD": "100",
+    "PAPER_ACCOUNT_START": "100",
+    "PYTHONPATH": "<repo root>"
+  },
+  "funding_model": {
+    "bankroll_usd": 100.0,
+    "max_simultaneous_positions": 4,
+    "max_total_exposure_usd": 100.0,
+    "model": "lane-notional",
+    "reason": "The $10 build-time testing balance (owner_config demo_starting_balance_usd=10.0) cannot fund a single $25 lane trade: paper_account.try_debit refuses any $25 debit against $10 cash, proven by execution in the Stage A report. The Live10 mirror is deadlocked by design (SHARE_START 2.50 < MIN_BALANCE 10.00) and is NOT run. The lane-notional model ($100 bankroll, $25 stakes) is the only operable model in the code. Decided under Zenas's blanket authorization for Stage B; the $10 balance stays as recorded history and does not fund this demo.",
+    "stake_usd": 25.0
+  },
+  "gates_section_13": {
+    "daily_loss_max_pct": 3.0,
+    "daily_loss_max_usd": 3.0,
+    "enforcement": "Two layers with the same numbers. (1) Paper-account gates, inside the debit lock: PAPER_ACCOUNT_GATES_ENABLED=1 with the section 13 thresholds as env vars (see design_correction_gates_on). (2) Supervisor polls every 2s from the paper-account ledger plus DexScreener marks. Daily realized loss worse than -$3.00 or drawdown worse than -10% stops the trader with no restart and writes run/stage-b/gate_breach.json. A gate input that is unavailable fails closed (entries stop) and is reported, never invented.",
+    "max_drawdown_pct": 10.0,
+    "max_drawdown_usd": 10.0,
+    "max_simultaneous_positions": 4,
+    "max_total_exposure_usd": 100.0
+  },
+  "home": "/home/hatch/.forex-agent-stage-b",
+  "market_data": {
+    "rpc_providers": "Helius 1/2/3, Alchemy, Chainstack are NOT on the trade-loop path (the October bot never used them; they feed the intelligence daemon only). No daemon-usable keys exist on this VM (no env vars, no key files; verified boolean only). Health is re-verified by scripts/rpc_health_check.py and covered going forward by the 6-hour rpc-health-watch cron.",
+    "trade_loop": "Free public endpoints only: PumpPortal migration WebSocket, GeckoTerminal newest pools, DexScreener pricing, Jupiter api.jup.ag swap/v1 quotes (verified live 200; the old quote-api.jup.ag v6 host is dead and the client already uses api.jup.ag)."
+  },
+  "mode": "stage-b-demo",
+  "qualification_target": {
+    "calendar_days": 30,
+    "completed_trades": 500,
+    "gates": "section 13 as written: expectancy > 0, profit factor >= 1.30, max drawdown <= 10%, daily loss <= 3%, zero critical risk bypasses, unexplained losses classified, out-of-sample positive expectancy."
+  },
+  "started": "2026-11-30",
+  "technical_guarantee": "No call chain from any paper/demo path to signing or submission code. Simulated fills go through broker.memecoin.execution.SimulationExecutor via daemon/launch_scanner/demo_fill.py; demo_fill imports only SOL_MINT and DEFAULT_PRIORITY_FEE_LAMPORTS (constants) from mainnet_executor. execution_seam.py is imported by no lane or trader. Arming a live send would need all five conditions together: a new live path module, a MainnetExecutor built with a real key provider and RPC URL then armed via arm_live(), a deployment marker at FOREX_AGENT_HOME/live/deployment.json (absent under the stage-b home), qualification registry plus owner admission, and a deliberate code change swapping the executor. None of those exists in this demo. Proven by tests/test_stage_b_demo.py.",
+  "telegram": {
+    "confirmation_cards": "Disabled for this demo by absence of any credential: no Telegram env vars, no bot token file on this VM, and the Telegram Bot provider was disconnected 2026-11-27. The lane's card senders fail soft (no token file under the stage-b home) and nothing is sent to Telegram. Do not message Zenas on every 2x without asking."
+  },
+  "verdict_rule": {
+    "active": true,
+    "consequence": "The demo may halt at 100 closes by design if expectancy is not positive. Reaching 500 trades then needs a strategy change (directive section 14) or Zenas's word.",
+    "rule": "At 100 QUALIFYING closes (deviating closes auto-excluded, see entry_price_fix), if mean pnl per qualifying close is at most 0, grad.py _verdict_check halts the lane permanently via killswitch (human-only re-enable). NOT weakened or disabled.",
+    "sample_closes": 100
+  }
+}

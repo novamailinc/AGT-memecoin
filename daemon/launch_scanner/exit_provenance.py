@@ -126,8 +126,10 @@ def verdict_visibility(closes):
                 if current_only else None),
             "note": ("diagnostic only, NOT qualified performance - "
                      "the current-price subset can carry missingness "
-                     "bias; the registered verdict math is UNCHANGED "
-                     "(all closes, frozen) and keeps ingesting "
+                     "bias; the registered verdict math runs on the "
+                     "qualifying sample (deviating closes excluded per "
+                     "the Nov 28 entry-price fix; frozen-notional math "
+                     "on that sample is unchanged) and keeps ingesting "
                      "stale-estimate P/L until the owner changes it; "
                      "this figure never feeds HALT, excludes nothing, "
                      "re-registers nothing"),

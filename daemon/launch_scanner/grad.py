@@ -1361,6 +1361,67 @@ def _consider_candidate(cand, now):
         eff_notional, liquidity or None)
     if not _slip_ok:
         return _skip(mint, "slippage: " + _slip_why, False)
+    # ENTRY RE-QUOTE (Nov 28 entry-price fix, built 2026-11-30): a
+    # fresh live quote at entry, 30s freshness, stamped as
+    # ctx["requote"] on the trade record below. This is a SECOND live
+    # read, independent of the tape row the evaluation read (Jupiter
+    # price v3 first, a fresh tape re-read second). No live quote ->
+    # entry refused fail-closed, never a stale price. A live quote
+    # that disagrees with the evaluation price by more than
+    # ENTRY_PRICE_EXCLUDE_PCT is a deviating entry: refused, so no
+    # deviating close is ever booked through this path; the verdict
+    # exclusion in _verdict_check is the backstop for closes flagged
+    # after entry (post-entry verify) and for legacy closes. The
+    # gate sits after the cheap local gates and before any capital
+    # moves, so a refusal costs no debit and no fill.
+    #
+    # REPLAY (demo mode): a crash retry that resumes a durable intent
+    # -- journaled fill present AND the account debit committed, per
+    # DemoFiller.op_committed -- replays the ORIGINAL economics and
+    # is NOT re-quoted: the original entry already passed this gate
+    # before its fill was journaled, and a fresh quote on a moved
+    # market must never refuse the replay (exactly-once replay is
+    # the invariant; see tests/test_grad_demo_exec.py section E).
+    # peek_intent is read-only, so a refused fresh entry leaves no
+    # intent behind.
+    _requote = None
+    _requote_dev = None
+    _replay = False
+    _replay_op = None
+    if _demo_mode():
+        try:
+            _df0 = _demo_filler()
+            _op0 = _df0.peek_intent(LANE, mint) \
+                if _df0 is not None else None
+            _replay = bool(_op0 is not None
+                           and _df0.get_fill(_op0) is not None
+                           and _df0.op_committed(_op0) is True)
+            if _replay:
+                _replay_op = _op0
+        except Exception:
+            _replay = False
+            _replay_op = None
+    if not _replay:
+        _requote, _requote_why = _entry_requote(mint, time.time())
+        if _requote is None:
+            return _skip(mint, "entry re-quote: %s; entry refused"
+                         % _requote_why, False)
+        try:
+            try:
+                from daemon.launch_scanner import entry_requote as _erq
+            except ImportError:
+                import entry_requote as _erq
+            _requote_dev = _erq.deviation_pct(_requote.get("price_usd"),
+                                              quoted)
+            _requote_pct = _erq.ENTRY_PRICE_EXCLUDE_PCT
+        except Exception:
+            _requote_dev, _requote_pct = None, 25.0
+        if _requote_dev is not None and _requote_dev > _requote_pct:
+            return _skip(mint, "entry re-quote: live $%.8g deviates "
+                         "%.1f%% from quoted $%.8g (> %.0f%%); entry "
+                         "refused" % (_requote.get("price_usd"),
+                                      _requote_dev, quoted, _requote_pct),
+                         False)
     # MANDATORY capital gate BEFORE any fill: for the live lane honest_entry
     # executes a real buy swap, so a refusal after it would orphan the swap.
     try:
@@ -1451,6 +1512,30 @@ def _consider_candidate(cand, now):
     # into entry_features — and therefore into the close record,
     # which _finalize builds by copying entry_features verbatim.
     pos["entry_features"].update(_LAST_DOSSIER_STAMP)
+    # Nov 28 entry-price fix: ctx["requote"] rides into the close
+    # record verbatim with entry_features, so every close carries the
+    # fresh live quote its entry was checked against, the deviation
+    # that was accepted at entry, and the provenance that the entry
+    # was live-requoted rather than payload-priced. The entry
+    # snapshot carries the same record. A durable-intent replay
+    # stamps a replay marker instead: the original entry was
+    # re-quoted before its fill was journaled, and the replay
+    # reuses those economics without a fresh quote -- the marker
+    # says exactly that, it never invents a requote.
+    if _replay:
+        pos["entry_features"]["requote"] = {
+            "replayed": True, "source": "durable_intent_replay",
+            "op_id": _replay_op}
+        pos["entry_features"]["entry_price_source"] = \
+            "live_requote_replay"
+        pos["entry_features"]["entry_requote_deviation_pct"] = None
+    else:
+        pos["entry_features"]["requote"] = dict(_requote)
+        pos["entry_features"]["entry_price_source"] = "live_requote"
+        pos["entry_features"]["entry_requote_deviation_pct"] = (
+            None if _requote_dev is None else round(_requote_dev, 2))
+    pos["entry_snapshot"]["requote"] = dict(
+        pos["entry_features"]["requote"])
 
     # Regime journal (advanced build, piece 2): the regime and
     # stake that sized this entry ride into the close record so
@@ -1712,6 +1797,23 @@ def _demo_filler():
 
 def _demo_mode():
     return bool(_demo is not None and _demo.mode_enabled())
+
+
+def _entry_requote(mint, now):
+    """(record|None, why): the Nov 28 entry re-quote, via the
+    entry_requote producer (Jupiter price v3 first, a fresh tape
+    re-read second; 30s freshness). A function-level seam so tests
+    can patch it wholesale; production never rebinds it. The caller
+    refuses the entry when the record is None -- never a stale
+    price."""
+    try:
+        try:
+            from daemon.launch_scanner import entry_requote as _erq
+        except ImportError:
+            import entry_requote as _erq
+        return _erq.requote(mint, now=now, tape_fn=_fresh_tape)
+    except Exception:
+        return None, "re-quote unavailable"
 
 
 # EXIT POLICY (open owner decision, NOT chosen here): the owner max_price_impact_pct also gates
@@ -3096,23 +3198,45 @@ def _verdict_check(d):
     if d.get("verdict"):
         return False
     closes = d.get("closes") or []
-    if len(closes) < VERDICT_SAMPLE_CLOSES:
+    # Nov 28 entry-price fix, element 3: deviating closes are
+    # auto-excluded from qualification. The sample is 100 QUALIFYING
+    # closes: a close whose entry price is proven deviating (>25% vs
+    # the live price, see entry_requote.is_entry_price_excluded)
+    # neither counts toward the sample nor enters the expectancy.
+    # The sample completes only when 100 qualifying closes exist;
+    # excluded closes stay in the ledger, visible, and counted in
+    # n_excluded_deviation -- exclusion hides nothing. Legacy
+    # closes with no verify data are not proven deviating and stay
+    # in the sample.
+    try:
+        try:
+            from daemon.launch_scanner import entry_requote as _erv
+        except ImportError:
+            import entry_requote as _erv
+        sample = [c for c in closes
+                  if not _erv.is_entry_price_excluded(c)]
+    except Exception:
+        sample = list(closes)
+    n_excluded = len(closes) - len(sample)
+    if len(sample) < VERDICT_SAMPLE_CLOSES:
         return False
-    exp = sum(float(c.get("pnl_usd") or 0) for c in closes) / len(closes)
+    exp = sum(float(c.get("pnl_usd") or 0) for c in sample) / len(sample)
     halt = exp <= 0
     # FROZEN at NOTIONAL_USD: a close at any other notional (configured
     # size OR regime-scaled stake) cannot yield a QUALIFIED verdict or a
     # SURVIVED claim. Losses stay in the sample; the safety halt on
     # non-positive expectancy is unchanged. Basis per close: see _close_basis (stamp,
     # recorded notional or entry_notional_usd; missing both = unknown).
-    bases = [_close_basis(c) for c in closes]
+    bases = [_close_basis(c) for c in sample]
     qualified = all(b is True for b in bases)
     d["verdict"] = {
         "ts": time.time(),
         "n_closes": len(closes),
+        "n_sample_closes": len(sample),
+        "n_excluded_deviation": n_excluded,
         "expectancy": round(exp, 6),
         "net_usd": round(sum(float(c.get("pnl_usd") or 0)
-                             for c in closes), 4),
+                             for c in sample), 4),
         "action": (("HALT — sample expectancy <= 0" if halt else
                     "SURVIVED — sample expectancy > 0") if qualified else
                    ("HALT — sample expectancy <= 0 (UNQUALIFIED: closes at a "
@@ -3125,9 +3249,11 @@ def _verdict_check(d):
         "n_unknown_basis": sum(1 for b in bases if b is None),
         "sample_closes": VERDICT_SAMPLE_CLOSES,
     }
-    d["verdict"].update(_verdict_visibility(closes))
-    logger.warning("grad VERDICT at %d closes: expectancy %.4f -> %s",
-                   len(closes), exp, d["verdict"]["action"])
+    d["verdict"].update(_verdict_visibility(sample))
+    logger.warning("grad VERDICT at %d closes (%d qualifying, %d "
+                   "excluded deviation): expectancy %.4f -> %s",
+                   len(closes), len(sample), n_excluded, exp,
+                   d["verdict"]["action"])
     return halt
 
 
@@ -3827,6 +3953,21 @@ def _finalize(d, mint, pos, closed_reason):
             pass
     if pos.get("recon_notes"):
         rec["recon_notes"] = [dict(n) for n in pos["recon_notes"]]
+    # Nov 28 entry-price fix, element 3: a close whose entry price
+    # is proven deviating (>25% vs the live price) carries the
+    # exclusion on the record itself, so the verdict sample and any
+    # later audit can read it without re-deriving it. The predicate
+    # is positive-evidence only: a close with no verify data is not
+    # stamped.
+    try:
+        try:
+            from daemon.launch_scanner import entry_requote as _erf
+        except ImportError:
+            import entry_requote as _erf
+        if _erf.is_entry_price_excluded(rec):
+            rec["entry_price_excluded"] = True
+    except Exception:
+        pass
     d["closes"].append(rec)
     d["closes"] = d["closes"][-MAX_CLOSES:]
     del d["positions"][mint]

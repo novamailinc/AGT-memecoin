@@ -190,6 +190,16 @@ class DemoFiller:
     def get_fill(self, op_id):
         return self._locked(lambda j: j["fills"].get(op_id))
 
+    def peek_intent(self, lane, mint):
+        """Existing intent id for (lane, mint), or None. Read-only:
+        never creates an intent, so a refused entry leaves nothing
+        behind. Lets the entry gate tell a crash retry (a resumable
+        durable intent with a journaled fill) from a fresh entry
+        BEFORE any quote is fetched: a retry must replay the ORIGINAL
+        economics, never be re-quoted and refused on a moved market."""
+        key = "%s|%s" % (lane, mint)
+        return self._locked(lambda j: (j.get("intents") or {}).get(key))
+
     # ---- durable entry intent -----------------------------------------
     def intent_id(self, lane, mint):
         """ONE stable op id per (lane, mint) entry attempt until consumed (position persisted) or

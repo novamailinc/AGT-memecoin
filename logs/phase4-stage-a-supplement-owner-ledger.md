@@ -515,5 +515,8 @@ report):
 
 ## Push verification
 
-- Commit `[to fill on push]` on main, pushed `[time]`.
-- CI run `[to fill]`: conclusion `[to fill]`, verified on head `[to fill]`.
+- Commit `0239bf80770c652657876e2926ebef00b1db6460` on main
+  (parent `dc314801`), pushed 2026-11-30T11:46:05Z.
+- CI run **46412332794**: conclusion **success**, all three jobs
+  green (Python test suites, Worker contract tests, Installer
+  idempotency), verified on head `0239bf80`.

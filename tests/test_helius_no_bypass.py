@@ -99,6 +99,13 @@ ALLOWLIST = {
         "(re-probe returned HTTP 200 — the 2026-11-18 401 is "
         "gone); reserves.rpc_url_pairs appends it as a third "
         "Helius key source, fail-soft to disk keys"),
+    "daemon/intelligence/acquisition/providers/vault_bridge.py": (
+        False, "builds surrogate provider URLs only (Helius query "
+        "param, Alchemy and Chainstack path segment); makes no HTTP "
+        "calls itself. Wired into the live path 2026-11-30: the "
+        "Helius adapter paces every send through the shared-account "
+        "pacer in its revised dispatch, and the Alchemy and "
+        "Chainstack adapters serve through the router budgets"),
     "daemon/launch_scanner/__init__.py": (
         False, "builds the Helius URL only to hand it to the "
         "central-router LogStream (Batch 6, N12: LogStream records "

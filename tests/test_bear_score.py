@@ -238,9 +238,13 @@ check("journal: pass bear_score lists liquidity+top10 unknown",
       v["values"]["bear_score"]["unknown"] == ["liquidity", "top10"])
 
 v_ser = _eval(MINT_SER, "BEARSER")
-check("journal: filter reject ALSO carries a bear_score field",
+# Dec 2 2026 owner order: the serial deployer evidence no longer
+# rejects at the filter; conviction blocks this fixture instead,
+# and the bear_score is still journaled on the reject.
+check("journal: conviction reject ALSO carries a bear_score field",
       v_ser["verdict"] == "reject"
-      and v_ser["reason"] == "serial_deployer"
+      and v_ser["reason"] == "conviction_block"
+      and v_ser["values"].get("serial_deployer_flag") == "serial_deployer"
       and isinstance(v_ser["values"].get("bear_score"), dict)
       and v_ser["values"]["bear_score"]["contributions"].get(
           "deployer") == 25)

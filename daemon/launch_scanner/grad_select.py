@@ -319,7 +319,12 @@ ENTRY_MAX_AGE_S = 30.0    # Rule A (2026-11-16, CEO tuning on ledger
 VERDICT_SAMPLE_CLOSES = 100
 
 # ---- the four filters: exact operational definitions -------------------
-SERIAL_MAX_LAUNCHES_24H = 3      # reject at >= 3 launches / trailing 24h
+# Owner order Dec 2 2026, loosen to the core: these thresholds
+# still mark the flag values the checks journal, but no threshold
+# rejects a candidate anymore. The blocking core is Rule A 30s,
+# a proven noncanonical pool, the conviction gate, the veto,
+# one entry per mint, and the money gates.
+SERIAL_MAX_LAUNCHES_24H = 3      # flag at >= 3 launches / trailing 24h
 
 # Authoritative launch-history hook (2026-11-24 reviewer + main
 # contract). A sub-threshold 24h launch count may pass ONLY on an
@@ -419,9 +424,9 @@ def _valid_authoritative_count(proof, creator, now):
     except Exception:
         return None
 TTG_MAX_S = 3600.0               # curve must complete within 1 hour
-CURVE_TRADES_MAX = 250           # <= 250 curve signatures (see docstring)
+CURVE_TRADES_MAX = 250           # flag above 250 curve signatures
 GRAD_SOL = 85.0                  # canonical curve completion, SOL (real)
-COPYCAT_MAX_OTHERS_24H = 3       # reject at >= 3 OTHER same-ticker launches
+COPYCAT_MAX_OTHERS_24H = 3       # flag at >= 3 OTHER same-ticker launches
 SATURATION_STALE_S = 1800.0      # tally older than this = unknown
 CURVE_SIG_LIMIT = CURVE_TRADES_MAX + 1  # 251: ONE bounded
 # getSignaturesForAddress call is the whole curve-stats budget
@@ -466,17 +471,26 @@ def _preregistration():
                            "evidence-selection, not safety-gating)",
             "veto": "NONE",
             "filters": {
-                "serial_deployer": "reject if deployer launches in "
+                "serial_deployer": "flag if deployer launches in "
                                    "trailing 24h >= %d (recorder "
-                                   "birth log)" % SERIAL_MAX_LAUNCHES_24H,
-                "fast_curve_few_trades": "reject unless TTG <= %.0fs "
-                                         "and curve signatures <= %d"
+                                   "birth log); never a reject "
+                                   "(owner order Dec 2 2026)"
+                                   % SERIAL_MAX_LAUNCHES_24H,
+                "fast_curve_few_trades": "flag unless TTG <= %.0fs "
+                                         "and curve signatures <= %d; "
+                                         "never a reject (owner order "
+                                         "Dec 2 2026)"
                                          % (TTG_MAX_S, CURVE_TRADES_MAX),
                 "canonical_only": "migration-event pools (stream) or "
                                   "recorder-migration pool match "
-                                  "(backfill) only",
-                "copycat_ticker": "reject if other same-ticker "
-                                  "launches in trailing 24h >= %d"
+                                  "(backfill) only; unresolvable is "
+                                  "flagged, never a reject (owner "
+                                  "order Dec 2 2026); a proven "
+                                  "mismatch still rejects",
+                "copycat_ticker": "flag if other same-ticker "
+                                  "launches in trailing 24h >= %d; "
+                                  "never a reject (owner order "
+                                  "Dec 2 2026)"
                                   % COPYCAT_MAX_OTHERS_24H,
             },
             "detection": "PumpPortal migration stream (live) + "
@@ -1133,8 +1147,12 @@ def evaluate_candidate(engine, cand, now, lane=None):
     """Run the four select filters for one candidate.
 
     Returns {"verdict": "pass"|"reject", "reason": <stable key or
-    "">, "values": {...measured values...}}. Fail-closed: any
-    input that cannot be measured rejects with an unknown_* key.
+    "">, "values": {...measured values...}}. Owner order Dec 2
+    2026 loosens the gate to the core: the four evidence
+    filters measure and journal only, they never reject. Refusals
+    come only from the core (Rule A, proven noncanonical pool,
+    conviction gate, veto, one entry per mint, money gates) or
+    from a check error, which still refuses fail closed.
     Never raises.
 
     Decision memory (2026-11-17, journal-only): the returned
@@ -1332,10 +1350,13 @@ def _serial_check(creator, now, values):
 # stats, serial-fallback, fast curve, Rule A, bear). One
 # deliberate reorder vs the old inline code: copycat moved
 # BEFORE curve stats (it was after). That is the point of the
-# free-first shape — a copycat reject no longer spends the
+# free-first shape — a copycat flag no longer spends the
 # curve-stats RPC — and verdicts are unchanged: a candidate
 # failing both now journals copycat_ticker instead of
-# unknown_curve/many_trades_curve; the reject itself is the same.
+# unknown_curve/many_trades_curve. Owner order Dec 2 2026
+# loosens the gate to the core: the flags journal only, none
+# of them rejects; the pipeline still refuses on Rule A, a
+# proven noncanonical pool, conviction, veto, or a check error.
 # Canonical moved to the chain phase (2026-11-20) because its
 # backfill fallback reads the chain; it runs first there so its
 # signatures fetch feeds the curve cache for curve stats.
@@ -1411,16 +1432,18 @@ class CanonicalPoolCheck(_cp.PreBuyCheck):
     (_canonical_pool_from_chain: at most 1 signatures + 1 tx
     call, paced): a pool in the migration tx passes, a pool
     absent from it rejects as noncanonical_pool, and an
-    unresolvable migration rejects as unknown_canonical
-    (fail-closed). Backfill sources are "gecko-new-pool" (the
+    unresolvable migration is flagged unknown_canonical and
+    passes (owner order Dec 2 2026, loosen to the core).
+    Backfill sources are "gecko-new-pool" (the
     value GeckoTerminal's new_pools rows actually carry — the
     scan's setdefault("geckoterminal-backfill") does NOT
     override it) and "geckoterminal-backfill" (the value the
     scan would set for a row without a source). Runs in the
-    chain phase (reads_chain=True) so the free checks reject
+    chain phase (reads_chain=True) so the free checks run
     first and no RPC is spent on them; it runs before curve
     stats so its signatures fetch feeds the shared curve cache.
-    Unavailable -> unknown_canonical."""
+    A check error still refuses through the pipeline with
+    unknown_canonical."""
     name = "canonical_pool"
     reads_chain = True
     unavailable_reason = "unknown_canonical"
@@ -1469,18 +1492,23 @@ class CanonicalPoolCheck(_cp.PreBuyCheck):
                 ctx.values["canonical_basis"] = \
                     "chain_migration_mismatch"
                 return "noncanonical_pool"
-            # None: unresolvable — fall through to unknown_canonical.
+            # None: unresolvable. Owner order Dec 2 2026, loosen
+            # to the core: an unresolvable migration is journaled
+            # as a flag and passes. Only a proven mismatch still
+            # rejects (noncanonical_pool above).
             ctx.values["canonical_basis"] = "chain_unresolvable"
         else:
             ctx.values["canonical_basis"] = "unverifiable"
-        return "unknown_canonical"
+        ctx.values["canonical_flag"] = "unknown_canonical"
+        return None
 
 
 class SerialDeployerFastCheck(_cp.PreBuyCheck):
     """Filter 1 fast path: creator known from the birth record.
     Free: index lookup only, no RPC. Runs before curve stats so
-    a serial deployer is rejected without spending the
-    signatures call. Unavailable -> unknown_serial."""
+    a serial deployer is flagged without spending the
+    signatures call. A check error still refuses through the
+    pipeline with unknown_serial."""
     name = "serial_deployer_fast"
     reads_chain = False
     unavailable_reason = "unknown_serial"
@@ -1492,7 +1520,12 @@ class SerialDeployerFastCheck(_cp.PreBuyCheck):
         _annotate_vendor(ctx.values, "deployer_launches",
                          "local_recorder")
         if rj is not None:
-            return rj["reason"]
+            # Owner order Dec 2 2026, loosen to the core: the
+            # measured launch count is journaled as a flag and
+            # never rejects. _serial_check keeps its own
+            # contract, so its own tests still read the reject
+            # it would have issued.
+            ctx.values["serial_deployer_flag"] = rj["reason"]
         return None
 
 
@@ -1500,15 +1533,19 @@ class CopycatCheck(_cp.PreBuyCheck):
     """Filter 4: copycat tickers (>=3 others/24h). Free: local
     saturation tally, DexScreener HTTP fallback when the tally
     is stale (free API, not the chain). Either source failing
-    leaves the count UNKNOWN -> unknown_copycat (fail-closed);
-    the bar is unchanged."""
+    leaves the count UNKNOWN, flagged unknown_copycat; the tally
+    is journaled as a flag and never rejects (owner order
+    Dec 2 2026, loosen to the core)."""
     name = "copycat"
     reads_chain = False
     unavailable_reason = "unknown_copycat"
 
     def check(self, cand, ctx):
         if _saturation is None and _ds_ticker is None:
-            return "unknown_copycat"
+            # Owner order Dec 2 2026, loosen to the core: no
+            # tally source is journaled as a flag, never a reject.
+            ctx.values["copycat_flag"] = "unknown_copycat"
+            return None
         try:
             _norm = (_saturation._norm if _saturation is not None
                      else _ds_ticker.norm_symbol)
@@ -1546,7 +1583,11 @@ class CopycatCheck(_cp.PreBuyCheck):
                         others = ds["others"]
                         tally_source = "dexscreener"
                 if tally_source is None:
-                    return "unknown_copycat"
+                    # Owner order Dec 2 2026, loosen to the core:
+                    # an unreadable tally is journaled as a flag,
+                    # never a reject.
+                    ctx.values["copycat_flag"] = "unknown_copycat"
+                    return None
                 ctx.values["copycat_source"] = tally_source
                 _annotate_vendor(
                     ctx.values, "copycat_tally",
@@ -1554,9 +1595,13 @@ class CopycatCheck(_cp.PreBuyCheck):
             ctx.values["ticker_tally_24h"] = tally
             ctx.values["ticker_others_24h"] = others
             if others >= COPYCAT_MAX_OTHERS_24H:
-                return "copycat_ticker"
+                # Owner order Dec 2 2026, loosen to the core: the
+                # tally is journaled as a flag, never a reject.
+                ctx.values["copycat_flag"] = "copycat_ticker"
         except Exception:
-            return "unknown_copycat"
+            # Owner order Dec 2 2026, loosen to the core: a tally
+            # error is journaled as a flag, never a reject.
+            ctx.values["copycat_flag"] = "unknown_copycat"
         return None
 
 
@@ -1566,7 +1611,10 @@ class CurveStatsCheck(_cp.PreBuyCheck):
     curve-trades count is the one measurement the event cannot
     supply (DexScreener indexes only the PumpSwap pool for
     graduated tokens — verified live 2026-11-17 — so there is no
-    free trades source). Unavailable -> unknown_curve."""
+    free trades source). Unreadable stats are flagged
+    unknown_curve and pass (owner order Dec 2 2026, loosen to
+    the core); a check error still refuses through the pipeline
+    with unknown_curve."""
     name = "curve_stats"
     reads_chain = True
     unavailable_reason = "unknown_curve"
@@ -1608,9 +1656,15 @@ class CurveStatsCheck(_cp.PreBuyCheck):
             if stats.get("rpc_error"):
                 ctx.values["curve_stats_error"] = \
                     stats["rpc_error"]
-            return "unknown_curve"
+            # Owner order Dec 2 2026, loosen to the core:
+            # unreadable curve stats are journaled as a flag,
+            # never a reject.
+            ctx.values["curve_flag"] = "unknown_curve"
+            return None
         if stats["trades"] > CURVE_TRADES_MAX:
-            return "many_trades_curve"
+            # Owner order Dec 2 2026, loosen to the core: the
+            # trade count is journaled as a flag, never a reject.
+            ctx.values["curve_flag"] = "many_trades_curve"
         return None
 
 
@@ -1620,7 +1674,10 @@ class SerialDeployerFallbackCheck(_cp.PreBuyCheck):
     trader. Only valid on an uncapped, fully-paginated curve:
     oldest_sig is the CREATE transaction (a capped pagination's
     oldest sig is just some mid-curve trade — never used).
-    Unavailable -> unknown_serial."""
+    No creator found is flagged unknown_serial and passes
+    (owner order Dec 2 2026, loosen to the core); a check
+    error still refuses through the pipeline with
+    unknown_serial."""
     name = "serial_deployer_fallback"
     reads_chain = True
     unavailable_reason = "unknown_serial"
@@ -1633,36 +1690,50 @@ class SerialDeployerFallbackCheck(_cp.PreBuyCheck):
             ctx.creator = _creator_from_oldest_tx(
                 stats["oldest_sig"]) or ""
         if not ctx.creator:
-            return "unknown_serial"
+            # Owner order Dec 2 2026, loosen to the core: no
+            # creator found is journaled as a flag, never a reject.
+            ctx.values["serial_deployer_flag"] = "unknown_serial"
+            return None
         ctx.values["creator"] = ctx.creator
         ctx.values["creator_source"] = "curve_oldest_tx"
         _annotate_vendor(ctx.values, "deployer_launches",
                          "curve_oldest_tx_creator")
         rj = _serial_check(ctx.creator, ctx.now, ctx.values)
         if rj is not None:
-            return rj["reason"]
+            # Owner order Dec 2 2026, loosen to the core: the
+            # measured launch count is journaled as a flag and
+            # never rejects.
+            ctx.values["serial_deployer_flag"] = rj["reason"]
         return None
 
 
 class FastCurveCheck(_cp.PreBuyCheck):
     """Filter 2 thresholds: fast curve (ttg <= 3600s). Reads no
     chain itself; ordered in the chain phase because it needs
-    coin_created + trades from CurveStatsCheck. Unavailable
-    (no creation time) -> unknown_curve."""
+    coin_created + trades from CurveStatsCheck. No creation time
+    is flagged unknown_curve and passes; a slow curve is flagged
+    slow_curve and passes (owner order Dec 2 2026, loosen to
+    the core). A check error still refuses through the pipeline
+    with unknown_curve."""
     name = "fast_curve"
     reads_chain = True
     unavailable_reason = "unknown_curve"
 
     def check(self, cand, ctx):
         if not ctx.coin_created:
-            return "unknown_curve"
+            # Owner order Dec 2 2026, loosen to the core: no
+            # creation time is journaled as a flag, never a reject.
+            ctx.values["curve_flag"] = "unknown_curve"
+            return None
         ttg = ctx.mig_ts - ctx.coin_created
         ctx.values["ttg_s"] = round(ttg, 1)
         trades = (ctx.stats or {}).get("trades")
         ctx.values["avg_sol_per_trade"] = round(
             GRAD_SOL / trades, 4) if trades and trades > 0 else None
         if ttg < 0 or ttg > TTG_MAX_S:
-            return "slow_curve"
+            # Owner order Dec 2 2026, loosen to the core: a slow
+            # curve is journaled as a flag, never a reject.
+            ctx.values["curve_flag"] = "slow_curve"
         return None
 
 
@@ -1770,12 +1841,13 @@ def _evaluate(engine, cand, now, values):
     first skip wins).
 
     Returns {"verdict": "pass"|"reject", "reason": <stable key
-    or "">, "values": {...}}. Fail-closed: any input that cannot
-    be measured rejects with an unknown_* key. The pipeline only
-    owns order/budget/policy — every measurement still comes
-    from the same helpers the inline filters called, with the
-    same thresholds (Rule A 30s, curve <=250 trades, ttg
-    <=3600s, serial >=3, copycat >=3). Never raises."""
+    or "">, "values": {...}}. Owner order Dec 2 2026 loosens
+    the gate to the core: the four evidence filters measure
+    and journal only, they never reject. A candidate is refused
+    only by the core: Rule A 30s, a proven noncanonical pool,
+    the conviction gate, the veto, one entry per mint, or the
+    money gates. A check that errors still refuses fail closed
+    through the pipeline required policy. Never raises."""
     _index_refresh(now)
     birth = _birth_record(str(cand.get("mint") or ""))
     ctx = _SelectCheckContext(cand, now, values)

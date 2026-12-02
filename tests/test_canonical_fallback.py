@@ -280,14 +280,22 @@ check("(b) backfill pool absent from migration tx REJECTED",
 check("(b) the migration tx was still fetched (2 calls)",
       len(_FAKE_RPC.calls) == 2)
 
-# ---------------- (c) unresolvable: fail closed -----------------------
+# ---------------- (c) unresolvable: flagged, measure only --------
+# Dec 2 2026 owner order, loosen to the core: an unresolvable
+# migration no longer rejects. The canonical filter flags
+# unknown_canonical and passes; the candidate reaches conviction
+# (which passes these fixtures) and Rule A. The RPC pacing and
+# bounds are unchanged: a failed sigs call still spends no tx
+# call, and the scan still stops after 3 tx tries.
 _reset_rpc()
 _FAKE_RPC.sigs = {CURVE_FB: None}
 v = GS.evaluate_candidate(eng, _backfill_cand(MINT_C, POOL_REAL),
                           NOW)
-check("(c1) signatures call fails -> unknown_canonical",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical")
+check("(c1) signatures call fails -> flagged unknown_canonical, passes",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical"
+      and v["values"].get("canonical_basis")
+      == "chain_unresolvable")
 check("(c1) no tx call spent after a failed sigs call",
       len(_FAKE_RPC.calls) == 1)
 
@@ -295,17 +303,19 @@ _reset_rpc()
 _FAKE_RPC.txs = {"sig-mig": None}
 v = GS.evaluate_candidate(eng, _backfill_cand(MINT_C, POOL_REAL),
                           NOW)
-check("(c2) migration tx unfetchable -> unknown_canonical",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical")
+check("(c2) migration tx unfetchable -> flagged unknown_canonical, "
+      "passes",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical")
 
 _reset_rpc()
 _FAKE_RPC.sigs = {CURVE_FB: []}
 v = GS.evaluate_candidate(eng, _backfill_cand(MINT_C, POOL_REAL),
                           NOW)
-check("(c3) empty signatures list -> unknown_canonical",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical")
+check("(c3) empty signatures list -> flagged unknown_canonical, "
+      "passes",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical")
 
 _reset_rpc()
 _bad_tx = dict(_MIG_TX)
@@ -314,9 +324,10 @@ _bad_tx["meta"] = {"err": {"InstructionError": [0, "Custom"]},
 _FAKE_RPC.txs = {"sig-mig": _bad_tx}
 v = GS.evaluate_candidate(eng, _backfill_cand(MINT_C, POOL_REAL),
                           NOW)
-check("(c4) reverted migration tx -> unknown_canonical",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical")
+check("(c4) reverted migration tx -> flagged unknown_canonical, "
+      "passes",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical")
 
 _reset_rpc()
 _no_success = [dict(s) for s in _MIG_SIGS]
@@ -326,12 +337,13 @@ for s in _no_success:
 _FAKE_RPC.sigs = {CURVE_FB: _no_success}
 v = GS.evaluate_candidate(eng, _backfill_cand(MINT_C, POOL_REAL),
                           NOW)
-check("(c5) no successful signature at creation second -> unknown",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical")
+check("(c5) no successful signature at creation second -> flagged "
+      "unknown_canonical, passes",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical")
 
 # (c6) No Migrate among the first 3 candidates in the window:
-# the scan exhausts its tries and fails closed (unknown, never
+# the scan exhausts its tries and flags unknown (never
 # non-canonical — the migration may be a 4th sig). The migration
 # sig is present at a lower slot but beyond the 3-try bound.
 _reset_rpc()
@@ -359,9 +371,10 @@ _FAKE_RPC.txs = {"sig-mig": _MIG_TX,
                  "sig-trade9": _nomig_tx}
 v = GS.evaluate_candidate(eng, _backfill_cand(MINT_C, POOL_REAL),
                           NOW)
-check("(c6) no Migrate in 3 tries -> unknown_canonical",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical"
+check("(c6) no Migrate in 3 tries -> flagged unknown_canonical, "
+      "passes",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical"
       and v["values"].get("canonical_basis")
       == "chain_unresolvable")
 check("(c6) bounded: 1 sigs + 3 tx calls, then stops",
@@ -370,14 +383,16 @@ check("(c6) bounded: 1 sigs + 3 tx calls, then stops",
       and _FAKE_RPC.calls[3][1][0] == "sig-trade9")
 
 # (c7) No created_ts on the candidate: the fallback cannot find
-# the migration second, so it never runs (fail closed, no RPC).
+# the migration second, so it never runs (flagged, no RPC).
+# Rule A still rejects the candidate on the missing age.
 _reset_rpc()
 noage = _backfill_cand(MINT_C, POOL_REAL)
 del noage["created_ts"]
 v = GS.evaluate_candidate(eng, noage, NOW)
-check("(c7) missing created_ts -> unknown_canonical, zero RPC",
+check("(c7) missing created_ts -> flagged, Rule A rejects unknown age",
       v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical"
+      and v["reason"] == "unknown_grad_age"
+      and v["values"].get("canonical_flag") == "unknown_canonical"
       and len(_FAKE_RPC.calls) == 0)
 
 # ---------------- (d) stream candidates pass free, no RPC ------------
@@ -414,9 +429,12 @@ _reset_rpc()
 other = _backfill_cand(MINT_A, POOL_REAL)
 other["source"] = "pumpportal-new"
 v = GS.evaluate_candidate(eng, other, NOW)
-check("non-backfill source with a pool: no RPC, fail closed",
-      v["verdict"] == "reject"
-      and v["reason"] == "unknown_canonical"
+# Dec 2 2026 owner order: an unverifiable pool is flagged, not
+# rejected. The fallback still never runs for a non-backfill
+# source (zero RPC).
+check("non-backfill source with a pool: no RPC, flagged unknown_canonical",
+      v["verdict"] == "pass"
+      and v["values"].get("canonical_flag") == "unknown_canonical"
       and len(_FAKE_RPC.calls) == 0)
 
 print("\n%d failures" % len(fails))

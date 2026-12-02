@@ -644,9 +644,13 @@ check("audit: missing ledger -> no drought problem (parseability owns it)",
       probs == [])
 _, _p20 = _drought_setup({"grad_select": 20.0, "tranche": 1.0,
                           "tranche_protect": 0.5})
+# Dec 2 2026: the hardcoded "2026-11-" month prefix broke when
+# December began; the last entry date is whatever 20h ago is.
+_exp_date = time.strftime("%Y-%m-%d",
+                          time.gmtime(time.time() - 20 * 3600))
 check("audit: stale problem carries lane + last-entry timestamp + hours",
       len(_p20) == 1 and "grad_select" in _p20[0]
-      and "20.0h" in _p20[0] and "last entry 2026-11-" in _p20[0])
+      and "20.0h" in _p20[0] and ("last entry " + _exp_date) in _p20[0])
 
 
 # ---------------- peak_mult on closes (2026-10-20) ----------------

@@ -325,8 +325,13 @@ try:
     fake_dead = FakeReserves(tx=None)
     sel._reserves, sel._deployers = fake_dead, real_dep
     v = sel.evaluate_candidate(None, cand, NOW)
-    check("evaluate fail-closed: dead fallback -> unknown_serial",
-          v.get("reason") == "unknown_serial")
+    # Dec 2 2026 owner order: a dead fallback no longer rejects.
+    # The unknown creator is journaled as a flag and the
+    # candidate passes the filter (conviction decides from here).
+    check("evaluate loosened: dead fallback flags unknown_serial",
+          v.get("reason") != "unknown_serial"
+          and (v.get("values") or {}).get(
+              "serial_deployer_flag") == "unknown_serial")
     fake_live = FakeReserves(tx=CANNED_TX)
     sel._reserves, sel._deployers = fake_live, real_dep
     sel._AUTHORITATIVE_LAUNCHES_24H = lambda creator, now: \

@@ -22,27 +22,34 @@ The design, stated exactly so the verdict means something:
 - SELECTION: the coin must pass ALL FOUR grad_select evidence
   filters, reused exactly (grad_select.evaluate_candidate — not
   reinvented, not re-thresholded): serial deployer >= 3
-  launches/24h rejected; fast curve (TTG <= 3600s AND <= 250
+  launches/24h flagged; fast curve (TTG <= 3600s AND <= 250
   curve signatures); canonical pools only; copycat tickers
-  >= 3/24h rejected. ALL filters fail-closed on unknown
-  (unknown -> reject, never enter). A smart fire that FAILS any
-  filter must NOT enter.
+  >= 3/24h flagged. Dec 2 2026 owner order, loosen to the core:
+  the evidence filters no longer reject on a bad or unknown
+  measurement; they flag it and pass, and the candidate reaches
+  the conviction gate and Rule A. What still rejects: a proven
+  noncanonical pool, a slow entry under Rule A, a conviction
+  block, and any check that errors. A smart fire that FAILS a
+  kept gate must NOT enter.
 - One honest subtlety, documented not hidden: the canonical check
   for a smart fire runs against the recorder's migration record
   for that mint (pool match). A mint with NO observed migration
-  record fails unknown_canonical — but that is a statement about
+  record is flagged unknown_canonical, and Rule A rejects it on
+  the missing graduation age, but that is a statement about
   TIMING, not about the coin: smart wallets buy BEFORE graduation,
   so at fire time the migration record does not exist yet. A
   pre-graduation fire is therefore PARKED in the watchlist
-  (deferred evaluation, 2026-10-28 fix), NOT rejected: once the
+  (deferred evaluation, 2026-10-28 fix, park signal updated
+  Dec 2 2026), NOT rejected: once the
   migration record appears, all four filters are re-run at that
   evaluation, and only then does the coin enter or reject. A mint
   whose migration never appears within 1800s of the fire is
   dropped with a journaled window-expiry reason. Entry is stamped
   at evaluation time (graduation), which keeps the head-to-head
   vs grad_select apples-to-apples: grad_select also enters at
-  graduation. The fail-closed rule is unchanged: unknown on ANY
-  filter at evaluation time means reject, never enter.
+  graduation. The fail-closed rule is unchanged for the kept
+  gates: a kept gate failing at evaluation time means reject,
+  never enter.
 - DETECTION WINDOW: same as grad_select — the migration must be
   within 30 minutes (MAX_GRAD_AGE_S 1800) when considered. This
   keeps the head-to-head vs grad_select clean: same age window,
@@ -362,8 +369,9 @@ def build_candidate(sig, now):
     migration instant + pool come from the recorder's migration
     index (grad_select's index, refreshed here): a mint with NO
     migration record gets created_ts 0 and an empty pool, which
-    the canonical filter rejects as unknown_canonical — exactly
-    the fail-closed behavior. Dex is pumpswap: current-era
+    the canonical filter flags unknown_canonical and Rule A
+    rejects on the missing age, which the scan parks (deferred
+    evaluation), never a rejection. Dex is pumpswap: current-era
     pump.fun migrations land on PumpSwap (the migration record
     itself is a PumpPortal migration event). Never raises."""
     try:
@@ -456,9 +464,9 @@ def _resolve_parked(engine, row, now, out):
     otherwise None (the row was dropped on window expiry,
     rejected on a real filter verdict, or stays parked because
     no migration record exists yet). Every terminal decision is
-    journaled with its reason. Fail-closed throughout: unknown
-    on any filter at evaluation time rejects, never enters.
-    Caller holds NO lock (this locks internally, like
+    journaled with its reason. Fail-closed throughout for the
+    kept gates: a kept gate failing at evaluation time rejects,
+    never enters. Caller holds NO lock (this locks internally, like
     _journal_rejection). Never raises."""
     try:
         mint = str(row.get("mint") or "")
@@ -613,17 +621,29 @@ def _scan_once(engine, signals, out, now):
         verdict = _sel.evaluate_candidate(engine, cand, now)
         if verdict.get("verdict") != "pass":
             reason = str(verdict.get("reason") or "unknown")
-            if reason == "unknown_canonical":
-                # DEFERRED EVALUATION (2026-10-28 fix): no
-                # migration record exists YET — the coin has not
-                # graduated, so the canonical filter cannot be
-                # evaluated. This is not a rejection of the coin;
-                # park the mint and re-evaluate once its
-                # migration record appears (see _resolve_parked).
-                # Fail-closed is preserved: the park carries no
-                # entry, and evaluation-time unknown still
-                # rejects. A park is NOT journaled as a
-                # rejection — only a real evaluation verdict is.
+            values = verdict.get("values") or {}
+            # DEFERRED EVALUATION (2026-10-28 fix, updated Dec 2
+            # 2026): no migration record exists YET, the coin has
+            # not graduated, so the canonical filter cannot be
+            # evaluated. Before the Dec 2 loosening the canonical
+            # filter rejected this as unknown_canonical; now it
+            # flags unknown_canonical and passes, and Rule A
+            # rejects on the missing graduation age instead. Either
+            # signal means the same thing, so park the mint and
+            # re-evaluate once its migration record appears (see
+            # _resolve_parked). A park is NOT a rejection of the
+            # coin. Fail-closed is preserved: the park carries no
+            # entry, and evaluation-time unknown still rejects. A
+            # park is NOT journaled as a rejection, only a real
+            # evaluation verdict is. The canonical flag is the
+            # discriminator for the new signal; the bare
+            # unknown_canonical reason still parks too (a check
+            # error refuses with it, as before), so both triggers
+            # are kept.
+            if (reason == "unknown_canonical"
+                    or (values.get("canonical_flag")
+                        == "unknown_canonical"
+                        and reason == "unknown_grad_age")):
                 row = dict(cand)
                 row["parked"] = True
                 row.setdefault("first_seen_ts", now)
@@ -638,7 +658,8 @@ def _scan_once(engine, signals, out, now):
                         d["watchlist"][mint] = row
                         _audit(d, sig, "parked",
                                "awaiting graduation "
-                               "(unknown_canonical at fire time)", now)
+                               "(no migration record at fire time)",
+                               now)
                         engine._write(d)
                         out["parked"] += 1
                     else:

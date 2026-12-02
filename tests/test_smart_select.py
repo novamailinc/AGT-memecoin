@@ -268,9 +268,16 @@ try:
     check("candidate: no migration record -> created_ts 0, empty pool",
           cand["created_ts"] == 0 and cand["pool_address"] == "")
     v = SEL.evaluate_candidate(eng, cand, NOW)
-    check("REAL FILTER: no migration record -> unknown_canonical "
-          "(fail-closed, no bypass)",
-          v["verdict"] == "reject" and v["reason"] == "unknown_canonical")
+    # Dec 2 2026 owner order: the canonical filter no longer
+    # rejects a missing migration record. It flags
+    # unknown_canonical and passes; Rule A then rejects on the
+    # missing graduation age. The reject moved downstream, the
+    # flag is journaled, and the scan parks on this pair (see
+    # the deferred block below), it never enters.
+    check("REAL FILTER: no migration record -> flagged "
+          "unknown_canonical, Rule A rejects unknown age",
+          v["verdict"] == "reject" and v["reason"] == "unknown_grad_age"
+          and v["values"].get("canonical_flag") == "unknown_canonical")
 finally:
     restore()
 
@@ -301,8 +308,13 @@ restore = _install_filter_fixture(idx, _PASS_CURVE, _FakeSaturation({}))
 try:
     v = SEL.evaluate_candidate(
         eng, SS.build_candidate(_fire(MINT_S, "SER", NOW), NOW), NOW)
-    check("REAL FILTER: 3 launches/24h -> serial_deployer reject",
-          v["verdict"] == "reject" and v["reason"] == "serial_deployer")
+    # Dec 2 2026 owner order: serial evidence is flagged, not
+    # rejected. The filter passes with the flag journaled and
+    # conviction blocks this fixture.
+    check("REAL FILTER: 3 launches/24h -> flagged, conviction blocks",
+          v["verdict"] == "reject" and v["reason"] == "conviction_block"
+          and v["values"].get("serial_deployer_flag")
+          == "serial_deployer")
 finally:
     restore()
 
@@ -312,8 +324,12 @@ restore = _install_filter_fixture(
 try:
     v = SEL.evaluate_candidate(
         eng, SS.build_candidate(_fire(MINT_P, "SLOW", NOW), NOW), NOW)
-    check("REAL FILTER: TTG 7200s -> slow_curve reject",
-          v["verdict"] == "reject" and v["reason"] == "slow_curve")
+    # Dec 2 2026 owner order: a slow curve is flagged, not
+    # rejected. The filter passes with the flag journaled and
+    # conviction passes this fixture outright.
+    check("REAL FILTER: TTG 7200s -> flagged slow_curve, PASSES",
+          v["verdict"] == "pass"
+          and v["values"].get("curve_flag") == "slow_curve")
 finally:
     restore()
 
@@ -326,9 +342,13 @@ restore = _install_filter_fixture(
 try:
     v = SEL.evaluate_candidate(
         eng, SS.build_candidate(_fire(MINT_C, "COPY", NOW), NOW), NOW)
-    check("REAL FILTER: 4 same-ticker launches -> copycat_ticker "
-          "reject", v["verdict"] == "reject"
-          and v["reason"] == "copycat_ticker")
+    # Dec 2 2026 owner order: copycat evidence is flagged, not
+    # rejected. The filter passes with the flag journaled and
+    # conviction blocks this fixture.
+    check("REAL FILTER: 4 same-ticker launches -> flagged, "
+          "conviction blocks",
+          v["verdict"] == "reject" and v["reason"] == "conviction_block"
+          and v["values"].get("copycat_flag") == "copycat_ticker")
 finally:
     restore()
 
@@ -341,8 +361,12 @@ restore = _install_filter_fixture(
 try:
     v = SEL.evaluate_candidate(
         eng, SS.build_candidate(_fire(MINT_U, "NOC", NOW), NOW), NOW)
-    check("REAL FILTER: no curve stats -> unknown_curve reject",
-          v["verdict"] == "reject" and v["reason"] == "unknown_curve")
+    # Dec 2 2026 owner order: an unmeasurable curve is flagged,
+    # not rejected. The filter passes with the flag journaled.
+    check("REAL FILTER: no curve stats -> flagged unknown_curve, "
+          "PASSES",
+          v["verdict"] == "pass"
+          and v["values"].get("curve_flag") == "unknown_curve")
 finally:
     restore()
 
@@ -354,9 +378,13 @@ restore = _install_filter_fixture(
 try:
     v = SEL.evaluate_candidate(
         eng, SS.build_candidate(_fire(MINT_U, "NOS", NOW), NOW), NOW)
-    check("REAL FILTER: no creator resolvable -> unknown_serial "
-          "reject", v["verdict"] == "reject"
-          and v["reason"] == "unknown_serial")
+    # Dec 2 2026 owner order: an unresolvable creator is flagged,
+    # not rejected. The filter passes with the flag journaled.
+    check("REAL FILTER: no creator resolvable -> flagged "
+          "unknown_serial, PASSES",
+          v["verdict"] == "pass"
+          and v["values"].get("serial_deployer_flag")
+          == "unknown_serial")
 finally:
     restore()
 
@@ -596,15 +624,18 @@ restore = _install_filter_fixture(
 try:
     res = SS.scan_once(engD, signals=[], now=_T3)
     d = engD._read()
+    # Dec 2 2026 owner order: serial evidence is flagged, not
+    # rejected. The filter passes with the flag journaled and
+    # conviction blocks the candidate at graduation.
     check("deferred (c): graduation + serial_deployer -> NO entry, "
           "dead_mint, rejection journaled",
           res["opened"] == 0
           and _MINT_SER not in d["positions"]
           and _MINT_SER in d["dead_mints"]
           and d["dead_mints"][_MINT_SER]["reason"]
-          == "smart_select: serial_deployer"
+          == "smart_select: conviction_block"
           and d["select_journal"]["counts"].get(
-              "serial_deployer") == 1
+              "conviction_block") == 1
           and any(a["mint"] == _MINT_SER
                   and a["outcome"] == "blocked"
                   and "deferred reject" in a["reason"]
@@ -612,7 +643,9 @@ try:
 finally:
     restore()
 
-# (d) unknown at evaluation -> does NOT enter (fail-closed).
+# (d) unknown at evaluation -> flagged, ENTERS (Dec 2 2026
+# owner order: an unmeasurable curve is measured only, not
+# rejected; conviction passes this fixture).
 _MINT_UNK = "SelMintDefUnk111111111111111111111111pump"
 _T4 = NOW - 600
 restore = _install_filter_fixture(_EMPTY_INDEX, _mig_curve(_T4),
@@ -635,14 +668,14 @@ restore = _install_filter_fixture(
 try:
     res = SS.scan_once(engD, signals=[], now=_T5)
     d = engD._read()
+    pos = d["positions"].get(_MINT_UNK)
     check("deferred (d): graduation + unknown_curve at evaluation "
-          "-> NO entry, fail-closed reject",
-          res["opened"] == 0
-          and _MINT_UNK not in d["positions"]
-          and _MINT_UNK in d["dead_mints"]
-          and d["dead_mints"][_MINT_UNK]["reason"]
-          == "smart_select: unknown_curve"
-          and d["select_journal"]["counts"].get("unknown_curve") == 1)
+          "-> flagged, ENTERS",
+          res["opened"] == 1
+          and pos is not None
+          and _MINT_UNK not in d["dead_mints"]
+          and pos["entry_features"].get("select", {}).get(
+              "curve_flag") == "unknown_curve")
 finally:
     restore()
 

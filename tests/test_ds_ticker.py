@@ -285,7 +285,9 @@ check("filter4: stale saturation + DS self-only -> PASS, source=dexscreener",
       and v["values"].get("copycat_source") == "dexscreener"
       and v["values"].get("ticker_others_24h") == 0)
 
-# Case B: stale saturation + DS shows 3 others -> copycat REJECT
+# Case B: stale saturation + DS shows 3 others -> flagged,
+# conviction blocks (Dec 2 2026 owner order: copycat evidence
+# is measured only, the filter no longer rejects).
 DST.clear_cache()
 DST._fetch_search = _stub_fetch(_payload(
     _pair(MINT_DS, "DSTOK", 5000.0, NOW_MS - 600 * 1000),
@@ -293,17 +295,20 @@ DST._fetch_search = _stub_fetch(_payload(
     _pair("Mate2", "DSTOK", 3000.0, NOW_MS - 7200 * 1000),
     _pair("Mate3", "DSTOK", 2000.0, NOW_MS - 10800 * 1000)))
 v = GS.evaluate_candidate(eng, _cand(MINT_DS, "DstOk"), NOW)
-check("filter4: stale saturation + DS 3 others -> copycat REJECT",
-      v["verdict"] == "reject" and v["reason"] == "copycat_ticker"
+check("filter4: stale saturation + DS 3 others -> flagged, conviction blocks",
+      v["verdict"] == "reject" and v["reason"] == "conviction_block"
+      and v["values"].get("copycat_flag") == "copycat_ticker"
       and v["values"].get("ticker_others_24h") == 3
       and v["values"].get("copycat_source") == "dexscreener")
 
-# Case C: stale saturation + DS dark -> unknown_copycat (fail-closed)
+# Case C: stale saturation + DS dark -> flagged unknown_copycat,
+# passes (Dec 2 2026 owner order: unknown is measured only).
 DST.clear_cache()
 DST._fetch_search = lambda symbol: None
 v = GS.evaluate_candidate(eng, _cand(MINT_DS, "DstOk"), NOW)
-check("filter4: stale saturation + DS dark -> unknown_copycat",
-      v["verdict"] == "reject" and v["reason"] == "unknown_copycat")
+check("filter4: stale saturation + DS dark -> flagged unknown_copycat, passes",
+      v["verdict"] == "pass"
+      and v["values"].get("copycat_flag") == "unknown_copycat")
 
 # Case D: fresh saturation still wins (DS never consulted)
 _SAT_FRESH = _FakeSat(
@@ -316,7 +321,8 @@ DST._fetch_search = _stub_fetch(_payload(
     _pair(MINT_DS, "DSTOK", 5000.0, NOW_MS - 600 * 1000)))
 v = GS.evaluate_candidate(eng, _cand(MINT_DS, "DstOk"), NOW)
 check("filter4: fresh saturation wins, DS not fetched, source=saturation",
-      v["verdict"] == "reject" and v["reason"] == "copycat_ticker"
+      v["verdict"] == "reject" and v["reason"] == "conviction_block"
+      and v["values"].get("copycat_flag") == "copycat_ticker"
       and v["values"].get("copycat_source") == "saturation"
       and _fetch_calls == [])
 
@@ -330,12 +336,14 @@ check("filter4: '?' skips copycat lookup, source=skipped",
       and v["values"].get("copycat_source") == "skipped"
       and v["values"].get("ticker_others_24h") == 0)
 
-# Case F: both modules missing -> unknown_copycat
+# Case F: both modules missing -> flagged unknown_copycat,
+# passes (Dec 2 2026 owner order: unknown is measured only).
 GS._saturation = None
 GS._ds_ticker = None
 v = GS.evaluate_candidate(eng, _cand(MINT_DS, "DstOk"), NOW)
-check("filter4: no saturation + no ds_ticker -> unknown_copycat",
-      v["verdict"] == "reject" and v["reason"] == "unknown_copycat")
+check("filter4: no saturation + no ds_ticker -> flagged unknown_copycat, passes",
+      v["verdict"] == "pass"
+      and v["values"].get("copycat_flag") == "unknown_copycat")
 
 # Case G: saturation module missing, DS alone serves the count
 GS._saturation = None

@@ -18,7 +18,7 @@
     "trader": "scripts/grad-select-trader"
   },
   "entry_gate_and_exit_ladder": {
-    "entry": "grad_select evidence filters only: serial deployers (>=3 launches/24h rejected), fast curve through few trades (TTG <= 1h and <= 250 curve signatures), canonical pools only, copycat tickers (>=3 same-ticker launches/24h rejected). NO safety gate, NO veto, by design. 10-minute graduation window (MAX_GRAD_AGE_S 600). One entry per mint ever.",
+    "entry": "grad_select evidence filters are MEASURE ONLY (Dec 2 2026 owner order, loosen to the core): serial deployer launches, copycat ticker count, curve trade count and speed, and canonical pool resolvability are journaled as flags and never reject. The blocking core that STAYS: Rule A 30s entry rule (ENTRY_MAX_AGE_S 30.0, slow_entry rejects, unknown age fails closed), a proven noncanonical pool rejects, the conviction gate (block, review, or pass), the veto, one entry per mint ever, the money gates (section 13 numbers, untouched), the entry price re-quote rule, and the 100 close verdict rule. NO safety gate, by design. 30 minute graduation window (MAX_GRAD_AGE_S 1800).",
     "exit_ladder": "50% at 2x, 25% at 3x, final 25% on 30% trailing stop armed at 1.5x peak, -50% hard stop, 24h time stop.",
     "source": "Live constants in daemon/launch_scanner/grad.py (LEG_A/B/C, HARD_STOP_MULT 0.50, TIME_STOP_H 24) and Stage A report strand 2."
   },
@@ -84,5 +84,14 @@
     "consequence": "The demo may halt at 100 closes by design if expectancy is not positive. Reaching 500 trades then needs a strategy change (directive section 14) or Zenas's word.",
     "rule": "At 100 QUALIFYING closes (deviating closes auto-excluded, see entry_price_fix), if mean pnl per qualifying close is at most 0, grad.py _verdict_check halts the lane permanently via killswitch (human-only re-enable). NOT weakened or disabled.",
     "sample_closes": 100
+  },
+  "gate_loosening_dec_2_2026": {
+    "authority": "Owner order Dec 2 2026: Zenas tapped 'Yes, loosen it now' and wrote 'Loosen it to the core' after 0 trades in 3 days. Nova owned the fault in chat: the entry rules she built reject everything.",
+    "date": "2026-12-02",
+    "what_changed": "The four grad_select evidence filters (serial deployer, copycat ticker, curve stats, fast curve) and the canonical fallback no longer reject. Each former reject now passes the filter with its measured value journaled as a flag (serial_deployer_flag, copycat_flag, curve_flag, canonical_flag) and the candidate reaches the conviction gate and Rule A. A check that errors or times out still refuses through the pipeline with the check's unavailable_reason, so error fail-closed survives. smart_select's deferred-evaluation park now keys on the canonical flag plus the cannot-evaluate reason (unknown_canonical or unknown_grad_age), so pre-graduation fires still park instead of dying.",
+    "what_stays": "Rule A 30s entry rule, proven noncanonical pool reject, conviction gate, veto, one entry per mint, money gates (section 13: daily loss max $3.00, max drawdown $10.00, max 4 simultaneous positions, max $100 total exposure), entry price re-quote rule, 100 close verdict rule, Stage C qualification gates. The money gates were NOT loosened: master directive section 25 forbids weakening qualification requirements.",
+    "warning": "The $3.00 daily loss gate against $25 stakes means one hard stop loss (minus 50 percent = minus $12.50) can trip the daily gate and halt entries for the day. That gate was not loosened because it is a section 13 number.",
+    "code": "daemon/launch_scanner/grad_select.py (six check classes), daemon/launch_scanner/smart_select.py (park condition), tests/test_core_gate_loosening.py (new, 10 checks), plus updated assertions in tests/test_grad_select.py, tests/test_grad_select_recorder_coverage.py, tests/test_canonical_fallback.py, tests/test_grad_raw_select_filter.py, tests/test_ds_ticker.py, tests/test_smart_select.py, tests/test_bear_score.py, tests/test_authoritative_hook_finite.py (stale proof updated to the completeness-guarantee contract), tests/test_grad_raw.py. tests/test_curve_stats_errors.py unchanged: its one failure (Helius key rotation) is a known local-only vault surrogate artifact that passes in CI.",
+    "evidence_before": "Whole current trader log (22,979 lines since Nov 30 start): 732 filter rejects, many_trades_curve 216, unknown_canonical 164, copycat_ticker 154, unknown_serial_coverage 142, unknown_curve 41, serial_deployer 6, unknown_serial 5, unknown_copycat 4. Zero rejects from Rule A, slow_curve, noncanonical_pool, conviction, or veto. Trader live at the time of the order: heartbeat fresh, equity $100.00, entries 0, closes 0, gate ok, PumpPortal streaming live."
   }
 }

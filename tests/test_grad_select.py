@@ -5,9 +5,10 @@ Covers grad_select.py: killswitch registration (append-only),
 engine isolation + policy, the pre-registered terms, and the four
 evidence filters as unit evaluations with every data source
 stubbed (recorder index, curve pagination, saturation tally):
-serial deployer rejected, copycat rejected, non-canonical
-rejected, slow curve rejected, many-trades curve rejected,
-unknown inputs rejected (fail-closed), and a clean fast
+serial deployer flagged (conviction decides), copycat flagged
+(conviction decides), non-canonical rejected, slow curve flagged,
+many-trades curve flagged, unknown inputs flagged (measure only,
+owner order Dec 2 2026, loosen to the core), and a clean fast
 graduation ACCEPTED end-to-end through scan_once with the safety
 module rigged to explode if consulted. Plus the verdict report
 (raw + ex-top-1 + same-window head-to-head vs grad_raw).
@@ -263,8 +264,15 @@ check("filter: pass journals measured values",
       and v["values"].get("canonical_basis") == "migration_event")
 
 v = _eval(MINT_SER, "SERONE")
-check("filter: serial deployer (>=3 launches/24h) REJECTED",
-      v["verdict"] == "reject" and v["reason"] == "serial_deployer"
+# Dec 2 2026 owner order, loosen to the core: the serial
+# deployer evidence no longer rejects. The filter passes with
+# the flag journaled; the conviction gate then blocks this
+# fixture (a 3-launch deployer is a strong negative in the
+# conviction model), so the verdict is still a reject, but the
+# reason is conviction_block, not serial_deployer.
+check("filter: serial deployer (>=3 launches/24h) flagged, not rejected",
+      v["verdict"] == "reject" and v["reason"] == "conviction_block"
+      and v["values"].get("serial_deployer_flag") == "serial_deployer"
       and v["values"].get("deployer_launches_24h") >= 3)
 
 # tally incl. self (4 launches inside 24h -> 3 others)
@@ -273,8 +281,13 @@ _SAT.launches = {"COPYCAT": [int(NOW * 1000) - 100000,
                              int(NOW * 1000) - 300000,
                              int(NOW * 1000) - 400000]}
 v = _eval(MINT_COPY, "CopyCat")
-check("filter: copycat ticker (>=3 others/24h) REJECTED",
-      v["verdict"] == "reject" and v["reason"] == "copycat_ticker"
+# Dec 2 2026 owner order: copycat evidence is measured only.
+# The filter passes with the flag journaled; the conviction
+# gate blocks this fixture, so the verdict is still a reject
+# with reason conviction_block, not copycat_ticker.
+check("filter: copycat ticker (>=3 others/24h) flagged, not rejected",
+      v["verdict"] == "reject" and v["reason"] == "conviction_block"
+      and v["values"].get("copycat_flag") == "copycat_ticker"
       and v["values"].get("ticker_others_24h") == 3)
 _SAT.launches = {}
 
@@ -308,15 +321,16 @@ check("filter: copycat mates 25-47h old PASS (rolling 24h window)",
       and v["values"].get("ticker_others_24h") == 0)
 _SAT.launches = {}
 
-# >=3 mates inside 24h must still REJECT.
+# >=3 mates inside 24h must still be flagged and conviction-blocked.
 _SAT.launches = {"BUSY": sorted([
     int(NOW * 1000) - 900000,            # self
     int(NOW * 1000) - 3600 * 1000,
     int(NOW * 1000) - 2 * 3600 * 1000,
     int(NOW * 1000) - 3 * 3600 * 1000])}
 v = _eval(MINT_COPY, "Busy")
-check("filter: copycat >=3 mates inside 24h REJECTED",
-      v["verdict"] == "reject" and v["reason"] == "copycat_ticker"
+check("filter: copycat >=3 mates inside 24h flagged, conviction blocks",
+      v["verdict"] == "reject" and v["reason"] == "conviction_block"
+      and v["values"].get("copycat_flag") == "copycat_ticker"
       and v["values"].get("ticker_others_24h") == 3)
 _SAT.launches = {}
 
@@ -338,12 +352,21 @@ check("filter: copycat mate at exactly 24h does NOT count",
 _SAT.launches = {}
 
 v = _eval(MINT_SLOW, "SLOWONE")
-check("filter: slow curve (TTG 2h) REJECTED",
-      v["verdict"] == "reject" and v["reason"] == "slow_curve")
+# Dec 2 2026 owner order: a slow curve is flagged, not rejected.
+# The filter passes with the flag journaled; the conviction gate
+# reviews this weak fixture instead of passing it.
+check("filter: slow curve (TTG 2h) flagged, conviction reviews",
+      v["verdict"] == "review" and v["reason"] == "conviction_review"
+      and v["values"].get("curve_flag") == "slow_curve")
 
 v = _eval(MINT_MANY, "MANYONE")
-check("filter: many-trades curve (900 sigs) REJECTED",
-      v["verdict"] == "reject" and v["reason"] == "many_trades_curve")
+# Dec 2 2026 owner order: a many-trades curve is flagged, not
+# rejected. The filter passes with the flag journaled; the
+# conviction gate reviews this weak fixture instead of passing it.
+check("filter: many-trades curve (900 sigs) flagged, conviction reviews",
+      v["verdict"] == "review" and v["reason"] == "conviction_review"
+      and v["values"].get("curve_flag") == "many_trades_curve"
+      and v["values"].get("curve_trades") == 900)
 
 gt_nc = {"mint": MINT_NC, "symbol": "NCONE", "created_ts": NOW - 60,
          "dex": "pumpswap", "pool_address": "FakePool",
@@ -359,13 +382,23 @@ gt_unk["mint"] = MINT_UNK
 gt_unk["pool_address"] = "AnyPool"
 _fake_curve_stats.mint = MINT_UNK
 v = GS.evaluate_candidate(eng, gt_unk, NOW)
-check("filter: backfill with no migration record REJECTED (fail-closed)",
-      v["verdict"] == "reject" and v["reason"] == "unknown_canonical")
+# Dec 2 2026 owner order: an unresolvable migration is flagged
+# unknown_canonical and passes the canonical filter (measure
+# only). This fixture is 60s old, so Rule A still rejects it
+# as slow_entry; the canonical flag is journaled, not the reason.
+check("filter: backfill with no migration record flagged (measure only)",
+      v["verdict"] == "reject" and v["reason"] == "slow_entry"
+      and v["values"].get("canonical_flag") == "unknown_canonical"
+      and v["values"].get("canonical_basis") == "chain_unresolvable")
 
 v = _eval(MINT_UNK, "UNKONE")
-check("filter: unmeasurable curve REJECTED (fail-closed)",
-      v["verdict"] == "reject" and v["reason"] in (
-          "unknown_serial", "unknown_curve"))
+# Dec 2 2026 owner order: an unmeasurable curve is flagged, not
+# rejected. Both the unknown serial and the unknown curve are
+# journaled as flags and the candidate passes outright.
+check("filter: unmeasurable curve flagged, PASSES (measure only)",
+      v["verdict"] == "pass"
+      and v["values"].get("serial_deployer_flag") == "unknown_serial"
+      and v["values"].get("curve_flag") == "unknown_curve")
 
 # No birth record at all: creator must come from the curve's
 # create transaction (exhausted pagination), then pass serial.
@@ -483,15 +516,19 @@ check("entry journals the select measurements",
 _fake_curve_stats.mint = MINT_SER
 res = GS.scan_once(eng, feed=FakeFeed([_mig_item(MINT_SER, "SERONE")]),
                    now=NOW + 5)
-check("scan: serial deployer NOT opened, counted as filter-rejected",
+# Dec 2 2026 owner order: the serial deployer is no longer
+# filter-rejected. The filter flags it and passes; the conviction
+# gate blocks it, so it still does not open, and the scan counts
+# the block under the conviction reason, not serial_deployer.
+check("scan: serial deployer NOT opened, conviction blocks it",
       res["opened"] == 0 and res["select_rejected"] == 1
-      and res["select_reasons"].get("serial_deployer") == 1)
+      and res["select_reasons"].get("conviction_block") == 1)
 d = eng._read()
 check("rejection journaled in ledger select_journal",
       (d.get("select_journal") or {}).get("counts", {}).get(
-          "serial_deployer") == 1)
+          "conviction_block") == 1)
 check("rejected mint is dead with the select reason",
-      "select: serial_deployer" in str(
+      "select: conviction_block" in str(
           d["dead_mints"].get(MINT_SER, {}).get("reason", "")))
 
 res = GS.scan_once(eng, feed=FakeFeed([_mig_item(MINT_OK, "OKONE")]),
@@ -500,10 +537,13 @@ check("dedupe: accepted mint never opens twice", res["opened"] == 0)
 
 # ---------------- parallel filter stage (Phase 1 B1+C1) --------
 # Three fresh candidates in ONE scan cycle: two clean (must open)
-# and one serial deployer (must reject). They run through the
+# and one serial deployer (must not open). They run through the
 # parallel evaluator + single batched ledger write, so this also
 # proves the workers do not mix candidates up: each open must
 # carry its OWN creator, and the reject must be the serial one.
+# Dec 2 2026 owner order: the serial deployer is flagged by the
+# filter and blocked by conviction, so the reject reason is
+# conviction_block, not serial_deployer.
 # The curve fake is keyed on the curve address (distinct per
 # mint) so it is thread-safe — the old _fake_curve_stats resolves
 # via a shared mutable attribute and would race here.
@@ -541,9 +581,9 @@ res = GS.scan_once(
                         _mig_item(MINT_P2, "PARTWO"),
                         _mig_item(MINT_P3, "PARTHR")]),
     now=NOW + 20)
-check("scan parallel: 2 clean opened, 1 serial rejected in one cycle",
+check("scan parallel: 2 clean opened, 1 serial blocked in one cycle",
       res["opened"] == 2 and res["select_rejected"] == 1
-      and res["select_reasons"].get("serial_deployer") == 1)
+      and res["select_reasons"].get("conviction_block") == 1)
 d = eng._read()
 check("scan parallel: each open carries its OWN creator (no mix-up)",
       (d["positions"][MINT_P1]["entry_features"].get("select") or {}
@@ -551,10 +591,10 @@ check("scan parallel: each open carries its OWN creator (no mix-up)",
       and (d["positions"][MINT_P2]["entry_features"].get("select")
            or {}).get("creator") == TRADER_P2)
 check("scan parallel: serial mint dead, journal count now 2",
-      "select: serial_deployer" in str(
+      "select: conviction_block" in str(
           d["dead_mints"].get(MINT_P3, {}).get("reason", ""))
       and (d.get("select_journal") or {}).get("counts", {}).get(
-          "serial_deployer") == 2)
+          "conviction_block") == 2)
 GS._curve_stats = _prev_curve_stats
 
 # ---------------- verdict report ----------------

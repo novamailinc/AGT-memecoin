@@ -338,10 +338,13 @@ check("phantom guard: first-detection stamp kept (stream source)",
 
 # ---------------- parallel filter stage (Phase 1 B1+C1) --------
 # Three fresh candidates in ONE scan cycle: two clean (must open)
-# and one serial deployer (must reject). They run through the
+# and one serial deployer (must not open). They run through the
 # parallel evaluator + single batched ledger write, so this also
 # proves the workers do not mix candidates up: each open must
 # carry its OWN creator, and the reject must be the serial one.
+# Dec 2 2026 owner order: the serial deployer is flagged by the
+# filter and blocked by conviction, so the reject reason is
+# conviction_block, not serial_deployer.
 # The curve fake is already keyed on the curve address (thread-
 # safe). Top up the temp ledger first: the lane's $100 bankroll
 # already spent $75 on MINT1/2/3, and two more $25 opens need
@@ -377,7 +380,7 @@ with eng._ledger_lock():
     d["bankroll"] = 100.0
     eng._write(d)
 _j_before = ((eng._read().get("select_journal") or {}).get(
-    "counts", {}).get("serial_deployer") or 0)
+    "counts", {}).get("conviction_block") or 0)
 res6 = GR.scan_once(
     eng, feed=FakeFeed([
         {"mint": MINT4, "symbol": "RAW4",
@@ -393,9 +396,9 @@ res6 = GR.scan_once(
          "extra": {"migration_pool": "pumpswap",
                    "market_id": "PoolF"}}]),
     now=NOW + 20)
-check("scan parallel: 2 clean opened, 1 serial rejected in one cycle",
+check("scan parallel: 2 clean opened, 1 serial blocked in one cycle",
       res6["opened"] == 2 and res6["select_rejected"] == 1
-      and res6["select_reasons"].get("serial_deployer") == 1)
+      and res6["select_reasons"].get("conviction_block") == 1)
 d = eng._read()
 check("scan parallel: each open carries its OWN creator (no mix-up)",
       (d["positions"][MINT4]["entry_features"].get("select") or {}
@@ -403,10 +406,10 @@ check("scan parallel: each open carries its OWN creator (no mix-up)",
       and (d["positions"][MINT5]["entry_features"].get("select")
            or {}).get("creator") == TRADER5)
 check("scan parallel: serial mint dead, journal count +1",
-      "select: serial_deployer" in str(
+      "select: conviction_block" in str(
           d["dead_mints"].get(MINT6, {}).get("reason", ""))
       and (d.get("select_journal") or {}).get("counts", {}).get(
-          "serial_deployer") == _j_before + 1)
+          "conviction_block") == _j_before + 1)
 
 print()
 if fails:

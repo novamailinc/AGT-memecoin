@@ -1,13 +1,21 @@
 import math, sys, time
 sys.path.insert(0, "daemon/launch_scanner")
 import grad_select as gs
+from tests.fixture_guarantee import admit_in_script_process, FIXTURE_GUARANTEE
+# The validator admits a proof only when its completeness
+# guarantee is on the allowlist (empty in production by design).
+# This script process admits the reserved fixture id, the same
+# way the other script tests do; without it even a sane proof
+# is refused, which is not what this test is checking.
+admit_in_script_process(gs)
 import mimic_edge as me
 import mimic_edge2 as me2
 fails = []
 now = time.time()
 base = {"complete": True, "creator": "C1", "count": 1,
         "window_start": now - 90000, "window_end": now,
-        "finality": "finalized"}
+        "finality": "finalized",
+        "completeness_guarantee": FIXTURE_GUARANTEE}
 # 1. NaN window bounds must NOT validate (before fix: returned count)
 for k, v in (("window_start", float("nan")), ("window_end", float("nan")),
              ("window_start", float("inf")), ("window_end", float("-inf"))):

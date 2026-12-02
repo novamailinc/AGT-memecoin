@@ -503,6 +503,11 @@ def _eval(mint, symbol):
 
 
 # No lessons file in this home yet: clean pass / serial reject.
+# Dec 2 2026 gate loosening: the serial filter now measures and
+# flags instead of rejecting, so the serial deployer is rejected
+# by conviction_block with the serial_deployer_flag journaled.
+# The lessons invariance property is unchanged: the verdict and
+# the reason are identical with and without a hostile file.
 H5 = tempfile.mkdtemp(prefix="lessons-gate-")
 os.environ["FOREX_AGENT_HOME"] = H5
 v_ok_clean = _eval(MINT_OK, "OKONE")
@@ -511,7 +516,8 @@ check("gate: clean fast graduation PASSES without lessons",
       v_ok_clean["verdict"] == "pass")
 check("gate: serial deployer REJECTED without lessons",
       v_ser_clean["verdict"] == "reject"
-      and v_ser_clean["reason"] == "serial_deployer")
+      and v_ser_clean["reason"] == "conviction_block"
+      and v_ser_clean["values"].get("serial_deployer_flag") == "serial_deployer")
 # Now plant hostile lessons for grad_select in the same home.
 hostile = L.generate_lessons("grad_select", [
     _dec("H%d" % i, BASE, BASE + i, -999.0, age=5.0)
@@ -526,7 +532,9 @@ check("gate: hostile lessons do NOT reject the passing candidate",
       and v_ok_hostile["reason"] == v_ok_clean["reason"])
 check("gate: hostile lessons do NOT change the reject reason",
       v_ser_hostile["verdict"] == "reject"
-      and v_ser_hostile["reason"] == "serial_deployer")
+      and v_ser_hostile["reason"] == "conviction_block"
+      and v_ser_hostile["reason"] == v_ser_clean["reason"]
+      and v_ser_hostile["values"].get("serial_deployer_flag") == "serial_deployer")
 check("gate: lessons_in_context is journaled, verdict untouched",
       isinstance(v_ok_hostile["values"].get("lessons_in_context"),
                  list))

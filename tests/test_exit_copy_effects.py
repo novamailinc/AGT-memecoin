@@ -55,6 +55,11 @@ def test_unavailable_never_reports_success(tmp_path):
 def test_failed_enrichment_does_not_mark_day_complete(tmp_path,monkeypatch):
     p=tmp_path/'copy.json';now=1795470000.;e.append_close(p,record(now),'a')
     state={'smart_activity':{}}
+    # Dec 2 2026: _load drops closes older than the 7 day TTL against
+    # real wall time, so the fixed Nov 23 close went stale and the
+    # empty closes branch marked the day complete. Pin wall time to
+    # the fixture now, the pattern the sibling daily_pass tests use.
+    monkeypatch.setattr(e.time,'time',lambda:now)
     monkeypatch.setattr(e,'merge_enrichment',lambda *a:(_ for _ in ()).throw(OSError('disk')))
     assert e.daily_pass(state,SimpleNamespace(),now,str(p))==0
     assert 'exit_copy_last_pass_day' not in state

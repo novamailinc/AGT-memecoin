@@ -281,6 +281,20 @@ class PumpPortalFeed:
         with self._lock:
             return self._healthy
 
+    def set_backoff_base(self, seconds: float) -> None:
+        """Auto-tuning hook: move the mid-stream-drop reconnect
+        base inside [2s, 10s]. The 3600s handshake-refusal wait
+        is a separate constant and is never touched here: a
+        refused handshake still waits the full hour. Clamped;
+        never raises."""
+        try:
+            value = float(seconds or 10.0)
+        except Exception:
+            return
+        value = min(10.0, max(2.0, value))
+        with self._lock:
+            self._base = value
+
     @property
     def connects(self) -> int:
         with self._lock:

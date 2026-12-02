@@ -192,8 +192,17 @@ for lane, (rel, poll_call) in TRADERS.items():
           "ExitPoller(" in src and "_exit_poller.start()" in src)
     check("wiring %s: poller calls the lane's own poll_exits (%s)"
           % (lane, poll_call), poll_call in src)
+    # Dec 2 2026 auto tuning (owner order): grad-select-trader's
+    # main-loop sleep is now the tuner-driven
+    # time.sleep(float(_ts["poll_secs"])) (2s on activity, 5s idle,
+    # POLL_SECS when the tuner is absent) instead of the fixed
+    # time.sleep(POLL_SECS). The check still pins the exact sleep
+    # expression and the poll_exits backstop call; it does not
+    # accept a loop with no pace.
     check("wiring %s: main-loop poll kept as backstop" % lane,
-          "poll_exits" in src and "time.sleep(POLL_SECS)" in src)
+          "poll_exits" in src and (
+              "time.sleep(POLL_SECS)" in src
+              or 'time.sleep(float(_ts["poll_secs"]))' in src))
 
 # ---------------- per-lane engines: who serves each lane ----------------
 from daemon.launch_scanner import grad_select as SEL

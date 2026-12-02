@@ -49,6 +49,21 @@ STORM_MAX_STARTS = 6
 STORM_WINDOW_S = 600.0
 STORM_HOLD_S = 300.0
 HEARTBEAT_EVERY_S = 5.0
+# Trader watch (2026-12-02, owner order: auto recovery hardened
+# to the trader itself, heartbeat 5s / trigger 15s / deep pass
+# 5 min). The supervisor heartbeat alone cannot prove the trader
+# is alive: this process writes it every 5s even when the trader
+# is dead. So the supervisor watches the trader's own beat (2s
+# cadence, in HOME/run/heartbeat.json) and its poll count, and
+# restarts the trader itself when that proof goes stale. These
+# numbers are hardcoded: they are the rule, not a tuning knob.
+TRADER_BEAT_STALE_S = 15.0
+TRADER_START_GRACE_S = 15.0
+TRADER_POLL_STALL_WINDOW_S = 10.0
+TRADER_FORCED_RESTART_GAP_S = 10.0
+CRASH_LOOP_EXITS = 3
+CRASH_LOOP_WINDOW_S = 120.0
+TRADER_RECOVERY_VERIFY_TIMEOUT_S = 120.0
 POLL_EVERY_S = 2.0
 MARKS_FAIL_CLOSED_S = 600.0
 LOG_MAX_BYTES = 50 * 1024 * 1024
@@ -145,6 +160,18 @@ class Supervisor:
         self.marks_failed_since = None
         self.breach = _read_json(os.path.join(RUN_DIR, "gate_breach.json"))
         self.stop_requested = False
+        # Trader watch state (2026-12-02): the supervisor restarts
+        # a dead/wedged/crash-looping trader on its own and proves
+        # the recovery by the trader's own beat, never by its own
+        # heartbeat alone.
+        self.polls = 0
+        self.exits = []  # child-exit timestamps (crash-loop window)
+        self._crash_loop_flagged = False
+        self._last_forced_restart = 0.0
+        self._child_started_ts = 0.0
+        self._last_trader_poll = None
+        self._last_trader_poll_ts = 0.0
+        self._verify_pending = None
         self._load_peak()
 
     def _state_path(self):
@@ -211,6 +238,9 @@ class Supervisor:
         log.close()
         self.child = proc
         self.child_pid = proc.pid
+        self._child_started_ts = time.time()
+        self._last_trader_poll = None
+        self._last_trader_poll_ts = 0.0
         self.starts.append(time.time())
         self.starts = [t for t in self.starts
                        if time.time() - t < STORM_WINDOW_S]
@@ -309,7 +339,209 @@ class Supervisor:
                        self.peak_equity, equity))
         return None
 
+    # ---- trader watch (2026-12-02, owner order) ----------------
+    def _trader_beat_path(self):
+        return os.path.join(HOME, "run", "heartbeat.json")
+
+    def _read_trader_beat(self):
+        """The trader's own beat record (grad-select-trader), or
+        None. Read from the shared beats doc the trader writes
+        every 2s; never from this supervisor's heartbeat."""
+        doc = _read_json(self._trader_beat_path())
+        beats = (doc or {}).get("beats") or {}
+        rec = beats.get("grad-select-trader")
+        return rec if isinstance(rec, dict) else None
+
+    def _journal_trader_event(self, event, detail):
+        try:
+            path = os.path.join(RUN_DIR, "trader_recovery.jsonl")
+            rec = {"ts": time.time(), "event": event}
+            rec.update(detail or {})
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec) + "\n")
+        except Exception:
+            pass
+
+    def _pid_alive(self, pid):
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except Exception:
+            return False
+
+    def _trader_status(self, now):
+        """(ok, reason, detail): is the trader itself alive and
+        progressing? Only its own beat and poll count can answer
+        this; the supervisor heartbeat cannot."""
+        if self.state in ("paused-gate", "halted-verdict"):
+            return True, "not-running-by-design", {}
+        if self.child is None:
+            return True, "no-child", {}
+        if self.child.poll() is not None:
+            # The run loop's exit branch owns this case; the watch
+            # must not double-restart from it.
+            return True, "exited-owned-by-exit-branch", {}
+        if now - self._child_started_ts < TRADER_START_GRACE_S:
+            return True, "starting-grace", {}
+        pid = self.child_pid
+        beat = self._read_trader_beat()
+        beat_pid = (beat or {}).get("pid")
+        if pid and not self._pid_alive(pid):
+            return False, "trader-process-dead", {"trader_pid": pid}
+        if beat is None:
+            return False, "trader-beat-missing", {"trader_pid": pid}
+        if beat_pid and pid and int(beat_pid) != int(pid):
+            # A beat from a previous trader incarnation: the live
+            # trader has not beaten yet, or the beat is stale.
+            return False, "trader-beat-pid-mismatch", {
+                "trader_pid": pid, "beat_pid": beat_pid}
+        age = now - float(beat.get("ts") or 0)
+        if age > TRADER_BEAT_STALE_S:
+            return False, "trader-beat-stale", {
+                "trader_pid": pid, "beat_age_s": round(age, 1)}
+        poll = beat.get("poll_count")
+        if isinstance(poll, (int, float)):
+            poll = int(poll)
+            if self._last_trader_poll is None:
+                self._last_trader_poll = poll
+                self._last_trader_poll_ts = now
+            elif poll > self._last_trader_poll:
+                self._last_trader_poll = poll
+                self._last_trader_poll_ts = now
+            elif now - self._last_trader_poll_ts >= \
+                    TRADER_POLL_STALL_WINDOW_S:
+                return False, "trader-poll-stalled", {
+                    "trader_pid": pid, "poll_count": poll,
+                    "stalled_s": round(
+                        now - self._last_trader_poll_ts, 1)}
+        return True, "ok", {"trader_pid": pid,
+                            "beat_age_s": round(age, 1)}
+
+    def _maybe_restart_trader(self, now):
+        """Restart a dead/wedged trader while the supervisor stays
+        up. Returns ok / restarted / skipped-state / cooling-down.
+        Never runs when the state is paused-gate or
+        halted-verdict: the trader is stopped by design there."""
+        if self.state in ("paused-gate", "halted-verdict"):
+            return "skipped-state"
+        ok, reason, detail = self._trader_status(now)
+        if ok:
+            return "ok"
+        if now - self._last_forced_restart < \
+                TRADER_FORCED_RESTART_GAP_S:
+            return "cooling-down"
+        old_pid = self.child_pid
+        self._stop_child()
+        self._start_child()
+        self._last_forced_restart = now
+        self.restarts += 1
+        self._verify_pending = {
+            "trader_pid": self.child_pid,
+            "baseline_poll": None,
+            "deadline": now + TRADER_RECOVERY_VERIFY_TIMEOUT_S,
+        }
+        self._journal_trader_event("trader_restart", {
+            "reason": reason, "old_trader_pid": old_pid,
+            "new_trader_pid": self.child_pid, **detail})
+        print("stage-b supervisor: trader restart (%s) old pid=%s "
+              "new pid=%s" % (reason, old_pid, self.child_pid),
+              flush=True)
+        return "restarted"
+
+    def _check_trader_recovery(self, now):
+        """Verify a supervisor-initiated trader restart by the
+        trader's OWN fresh beat and advancing poll count, never by
+        the supervisor heartbeat alone. Returns None / waiting /
+        recovered / unverified. An unverified recovery is journaled
+        plainly, never reported as success."""
+        pending = self._verify_pending
+        if not pending:
+            return None
+        if self.state in ("paused-gate", "halted-verdict"):
+            # The trader was stopped by design (gate breach or
+            # verdict halt) while a recovery was pending: the
+            # recovery is cancelled, not failed.
+            self._journal_trader_event("trader_recovery_cancelled", {
+                "trader_pid": pending["trader_pid"],
+                "state": self.state})
+            self._verify_pending = None
+            return "cancelled"
+        beat = self._read_trader_beat()
+        if beat is not None:
+            try:
+                beat_pid = int(beat.get("pid") or 0)
+            except (TypeError, ValueError):
+                beat_pid = 0
+            if beat_pid == int(pending["trader_pid"] or 0):
+                age = now - float(beat.get("ts") or 0)
+                poll = beat.get("poll_count")
+                if age <= TRADER_BEAT_STALE_S and isinstance(
+                        poll, (int, float)):
+                    if pending["baseline_poll"] is None:
+                        pending["baseline_poll"] = int(poll)
+                        return "waiting"
+                    if int(poll) > pending["baseline_poll"]:
+                        self._journal_trader_event(
+                            "trader_recovered", {
+                                "trader_pid": pending["trader_pid"],
+                                "beat_age_s": round(age, 1),
+                                "poll_before": pending[
+                                    "baseline_poll"],
+                                "poll_after": int(poll)})
+                        print("stage-b supervisor: trader recovered "
+                              "pid=%s beat age=%.1fs poll %s -> %s"
+                              % (pending["trader_pid"], age,
+                                 pending["baseline_poll"],
+                                 int(poll)), flush=True)
+                        self._verify_pending = None
+                        return "recovered"
+        if now > pending["deadline"]:
+            self._journal_trader_event("trader_recovery_unverified", {
+                "trader_pid": pending["trader_pid"],
+                "deadline_s": TRADER_RECOVERY_VERIFY_TIMEOUT_S})
+            print("stage-b supervisor: trader recovery UNVERIFIED "
+                  "pid=%s (no fresh beat with advancing poll count "
+                  "within %ss)"
+                  % (pending["trader_pid"],
+                     TRADER_RECOVERY_VERIFY_TIMEOUT_S), flush=True)
+            self._verify_pending = None
+            return "unverified"
+        return "waiting"
+
+    def _handle_child_exit(self, now):
+        """The trader process exited. Journals the death, flags a
+        crash loop at 3 exits in 120s, and returns 'restart' or
+        'storm-hold' (the 6 starts / 600s brake)."""
+        self.child = None
+        self.child_pid = None
+        self.restarts += 1
+        self.exits = [t for t in self.exits
+                      if now - t < CRASH_LOOP_WINDOW_S]
+        if not self.exits:
+            self._crash_loop_flagged = False
+        self.exits.append(now)
+        self._journal_trader_event("trader_exit", {
+            "restarts": self.restarts,
+            "exits_in_window": len(self.exits)})
+        if len(self.exits) >= CRASH_LOOP_EXITS and \
+                not self._crash_loop_flagged:
+            self._crash_loop_flagged = True
+            self._journal_trader_event("crash_loop", {
+                "exits_in_window": len(self.exits),
+                "window_s": CRASH_LOOP_WINDOW_S,
+                "restarts": self.restarts})
+            print("stage-b supervisor: trader crash-looping "
+                  "(%d exits in %ss); storm guard still applies"
+                  % (len(self.exits), CRASH_LOOP_WINDOW_S),
+                  flush=True)
+        recent = [t for t in self.starts
+                  if now - t < STORM_WINDOW_S]
+        if len(recent) >= STORM_MAX_STARTS:
+            return "storm-hold"
+        return "restart"
+
     def _write_heartbeat(self):
+        beat = self._read_trader_beat()
         hb = {
             "ts": time.time(),
             "supervisor_pid": os.getpid(),
@@ -317,6 +549,9 @@ class Supervisor:
             "trader_state": self.state,
             "restarts": self.restarts,
             "uptime_s": round(time.time() - self.start_ts, 1),
+            "poll_count": self.polls,
+            "trader_poll_count": (beat or {}).get("poll_count"),
+            "last_signal_ts": (beat or {}).get("last_signal_ts"),
             "entries": self.n_entries,
             "closes": self.n_closes,
             "open_positions": self.n_open,
@@ -363,16 +598,13 @@ class Supervisor:
         last_hb = 0.0
         while not self.stop_requested:
             now = time.time()
+            self.polls += 1
             if self.state == "running" and self.child is not None:
                 ret = self.child.poll()
                 if ret is not None:
-                    self.child = None
-                    self.child_pid = None
-                    self.restarts += 1
+                    action = self._handle_child_exit(now)
                     self.state = "restarting"
-                    recent = [t for t in self.starts
-                              if now - t < STORM_WINDOW_S]
-                    if len(recent) >= STORM_MAX_STARTS:
+                    if action == "storm-hold":
                         self.state = "storm-hold"
                         self._write_heartbeat()
                         time.sleep(STORM_HOLD_S)
@@ -382,6 +614,13 @@ class Supervisor:
                         time.sleep(self._backoff())
                     if not self.stop_requested:
                         self._start_child()
+            # Trader watch: the supervisor heartbeat cannot prove
+            # the trader is alive, so the trader's own beat and
+            # poll count decide, and a restart here is verified
+            # by that same proof, never by this heartbeat alone.
+            if self.state in ("running", "restarting"):
+                self._maybe_restart_trader(now)
+            self._check_trader_recovery(now)
             breach = None
             if self.state in ("running", "restarting", "storm-hold"):
                 breach = self._check_gates()

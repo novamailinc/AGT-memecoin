@@ -51,6 +51,17 @@ except ImportError as e:
     _HAS_DEPS = False
     _IMPORT_ERROR = e
 
+# Auto tuning (2026-12-02, owner order): speed knobs only,
+# hardcoded in the trader. Fail-soft import: a missing module
+# leaves the trader on today's fixed cadences.
+try:
+    import auto_tune as _at
+except Exception:
+    try:
+        from daemon.launch_scanner import auto_tune as _at
+    except Exception:
+        _at = None
+
 # P4 event recorder: fail-soft — a missing recorder never stops
 # the lane.
 try:
@@ -76,13 +87,23 @@ GT_BACKFILL_PAGES = 5
 def _heartbeat_loop():
     """Emit the grad-select-trader heartbeat on an independent
     2-second thread (filter evaluation can block the trading loop
-    on RPC round-trips; the cadence proof must not depend on it)."""
+    on RPC round-trips; the cadence proof must not depend on it).
+    The beat carries live state, not just a time stamp (2026-12-02,
+    owner order): poll count, open positions, closes, and the last
+    signal time, so a reader can tell a live trader from a wedged
+    one without trusting the supervisor heartbeat alone."""
     while True:
         try:
-            _hb.beat("grad-select-trader")
+            _hb.beat("grad-select-trader", extra=dict(_hb_state))
         except Exception:
             pass
         time.sleep(_hb.BEAT_INTERVAL_S)
+
+
+# Live-state heartbeat (2026-12-02, owner order). The main loop
+# owns these counters; the heartbeat thread only reads them.
+_hb_state = {"poll_count": 0, "positions": 0, "closes": 0,
+             "last_signal_ts": None}
 
 
 def main():
@@ -117,6 +138,42 @@ def main():
                      daemon=True).start()
     feed = _pp.PumpPortalFeed()
     feed.start()
+
+    # Auto tuning (2026-12-02, owner order): the tuner lives in
+    # this trader, measures the live loop, and moves speed knobs
+    # only (backfill cadence/pages, poll interval, queue
+    # priority, reconnect urgency). It cannot see or change any
+    # trading parameter. Fail-soft: any failure here leaves the
+    # trader on today's fixed cadences.
+    tuner = None
+    if _at is not None:
+        try:
+            _home = os.environ.get("FOREX_AGENT_HOME") or \
+                os.path.expanduser("~/.forex-agent-stage-b")
+            tuner = _at.AutoTuner(
+                journal_path=os.path.join(_home, "run",
+                                          "auto_tune.jsonl"))
+            _sel.register_reject_observer(
+                lambda reason, values: tuner.observe_reject(
+                    reason, (values or {}).get("grad_age_s")))
+        except Exception:
+            logger.warning("grad-select auto-tune unavailable",
+                           exc_info=True)
+            tuner = None
+
+    def _tuner_settings():
+        """Current tuner settings, or today's fixed defaults
+        when the tuner is absent. Never raises."""
+        if tuner is not None:
+            try:
+                return tuner.settings()
+            except Exception:
+                pass
+        return {"backfill_every_s": GT_BACKFILL_EVERY_S,
+                "backfill_pages": GT_BACKFILL_PAGES,
+                "poll_secs": POLL_SECS,
+                "ws_backoff_base_s": 10.0,
+                "fresh_first": False}
 
     # Armed positions (peak >= 1.5x) are priced by PUSH, exactly
     # as in the grad-raw daemon; the loop's poll is the backstop.
@@ -168,6 +225,10 @@ def main():
         # P8: births open dossiers; migrations stamp them.
         _dossiers.observe_births(items)
         _dossiers.observe_migrations(items)
+        # Live-state heartbeat: any item arriving here is a signal
+        # the trader saw (stream or backfill).
+        if items:
+            _hb_state["last_signal_ts"] = time.time()
         # Select filters: fold births/migrations into the local
         # index at once (the recorder files catch up behind it).
         _sel.note_items(items)
@@ -200,7 +261,9 @@ def main():
                     def _fresh():
                         return _sel.scan_once(
                             engine, feed=feed, gt_rows=None,
-                            on_items=_observe, fresh_only=True)
+                            on_items=_observe, fresh_only=True,
+                            fresh_first=_tuner_settings()[
+                                "fresh_first"])
                     if _gtc is None:
                         if _FLAG_ON:
                             # flag on but the wiring module is missing:
@@ -234,17 +297,54 @@ def main():
         logger.warning("grad-select cycle wiring: %s",
                        _gtc.startup_report(engine))
     last_gt = 0.0
+    _applied_backoff = None
     while True:
+        _hb_state["poll_count"] += 1
+        _ts = _tuner_settings()
+        # Auto tuning tick (fail-soft; any failure keeps the last
+        # settings). Measures the live loop, decides speed knobs,
+        # journals every action with its measurement.
+        if tuner is not None:
+            try:
+                tuner.observe_ws(feed.healthy, feed.connects)
+                _ts, _actions = tuner.tick()
+                if _actions:
+                    tuner.journal(_actions)
+                    for _a in _actions:
+                        logger.warning(
+                            "grad-select auto-tune: %s %s -> %s (%s)",
+                            _a["knob"], _a["old"], _a["new"],
+                            _a["reason"])
+                _bb = float(_ts["ws_backoff_base_s"])
+                if _bb != _applied_backoff:
+                    feed.set_backoff_base(_bb)
+                    _applied_backoff = _bb
+                if tuner.take_catch_up():
+                    # Stream just recovered: sweep the backfill
+                    # now for the graduations missed while dark
+                    # instead of waiting for the next cadence beat.
+                    last_gt = 0.0
+            except Exception:
+                logger.warning("grad-select auto-tune tick failed",
+                               exc_info=True)
         try:
             gt_rows = None
             now = time.time()
-            if now - last_gt >= GT_BACKFILL_EVERY_S:
+            if now - last_gt >= float(_ts["backfill_every_s"]):
                 last_gt = now
-                gt_rows = engine.fetch_candidates(GT_BACKFILL_PAGES)
+                gt_rows = engine.fetch_candidates(
+                    int(_ts["backfill_pages"]))
+                if tuner is not None:
+                    try:
+                        tuner.observe_backfill(len(gt_rows or []))
+                    except Exception:
+                        pass
+            _scan_t0 = time.monotonic()
             def _legacy():
                 # ORIGINAL order, used whenever the cycle wiring is off.
                 r = _sel.scan_once(engine, feed=feed, gt_rows=gt_rows,
-                                   on_items=_observe)
+                                   on_items=_observe,
+                                   fresh_first=_ts["fresh_first"])
                 # Time-only exit FIRST: the 24h stop fires on the last
                 # known price with no price read at all, so it works
                 # even when every pricing source is down.
@@ -266,8 +366,18 @@ def main():
                     engine, _armed_price_fn,
                     lambda: _sel.scan_once(engine, feed=feed,
                                            gt_rows=gt_rows,
-                                           on_items=_observe),
+                                           on_items=_observe,
+                                           fresh_first=_ts[
+                                               "fresh_first"]),
                     _legacy)
+            if tuner is not None:
+                try:
+                    tuner.observe_scan(time.monotonic() - _scan_t0)
+                    tuner.observe_activity(
+                        fresh=bool(res.get("stream")),
+                        retry_pending=bool(res.get("skipped")))
+                except Exception:
+                    pass
             try:
                 _sel.maybe_confirmation_cards(engine)
             except Exception:
@@ -293,7 +403,16 @@ def main():
                     st.get("n_open", 0), st.get("state"))
         except Exception:
             logger.exception("grad-select-trader loop failed")
-        time.sleep(POLL_SECS)
+        # Live-state heartbeat: positions/closes refresh every
+        # poll from the ledger (a read, never a price fetch), so
+        # the beat always describes the trader's real state.
+        try:
+            _st = engine.account_state()
+            _hb_state["positions"] = int(_st.get("n_open") or 0)
+            _hb_state["closes"] = int(_st.get("n_closes") or 0)
+        except Exception:
+            pass
+        time.sleep(float(_ts["poll_secs"]))
 
 
 if __name__ == "__main__":

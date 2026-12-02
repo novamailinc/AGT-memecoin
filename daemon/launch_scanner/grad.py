@@ -552,6 +552,28 @@ TWAP_ACCEL_SLICES_PER_POLL = None
 MAX_SLOT_WAIT_S = None
 
 
+# Pump rule (2026-12-02, owner order): any coin whose signal
+# shows a pump starting is entered immediately and sold on the
+# first pullback before it loses money. A tight trailing stop
+# armed at entry on the FULL remaining position, measured from
+# the running peak (pos["peak_price"], folded before exits are
+# evaluated). 10% because: memecoin prints wiggle a few percent
+# on noise, so a 10% retracement from the peak is a genuine
+# rollover, not noise; it caps the worst single-trade loss near
+# 10% instead of the 50% hard stop, while a clean pump that
+# never pulls back 10% still runs to the ladder legs (2x/3x);
+# and it is wide enough that the ~5-10s exit cadence cannot
+# skip over it on noise. The existing leg-C trail (30% armed at
+# 1.5x) is deliberately 3x looser and later: the pump trail is
+# the earliest exit, by order. The -50% hard stop stays as the
+# backstop below it. The rule is per-engine: PUMP_TRAIL_ENABLED
+# defaults False (the raw control lane keeps the old exits) and
+# the SELECT lane enables it in grad_select.make_engine().
+PUMP_TRAIL_PCT = 0.10
+PUMP_TRAIL_ENABLED = False
+PUMP_TRAIL_REASON = "pump_pullback"
+
+
 def _effective_stop(pos):
     """(threshold multiple, close reason) for this position.
 
@@ -5177,6 +5199,25 @@ def _poll_exits(price_fn):
                     closes.append(_finalize(d, mint, pos,
                                             stop_reason))
                     continue
+                # PUMP RULE (2026-12-02, owner order): sell on the
+                # first pullback, full position. The peak was
+                # folded above, so px at/below peak * (1 - 10%) is
+                # the first 10% retracement since entry. It sits
+                # after the hard stop (more severe, already
+                # checked) and before the TWAP branch, the time
+                # stop and the ladder legs: a pullback exits
+                # everything now instead of waiting for a leg.
+                # A monotonic pump that never pulls back 10%
+                # reaches legs A/B normally. The close reason is
+                # journaled on the close record by _finalize.
+                if PUMP_TRAIL_ENABLED and entry > 0:
+                    _pump_peak = float(pos.get("peak_price") or 0)
+                    if _pump_peak > 0 and \
+                            px <= _pump_peak * (1.0 - PUMP_TRAIL_PCT):
+                        _close_remaining(pos, px, PUMP_TRAIL_REASON)
+                        closes.append(_finalize(
+                            d, mint, pos, PUMP_TRAIL_REASON))
+                        continue
                 # TWAP EXIT (mimic_edge): the ladder below is
                 # replaced by fixed-fraction time slices — one per
                 # poll until the position is empty. The hard stop

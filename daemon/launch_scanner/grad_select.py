@@ -153,6 +153,45 @@ except Exception:  # pragma: no cover
     except Exception:
         _trials = None  # type: ignore
 
+# Auto tuning (2026-12-02, owner order): fail-soft import — a
+# missing module leaves the scan byte-identical. The tuner only
+# observes rejections and orders the evaluation queue; it never
+# gates or decides an entry.
+try:
+    import auto_tune as _auto_tune
+except Exception:  # pragma: no cover
+    try:
+        from daemon.launch_scanner import auto_tune as _auto_tune
+    except Exception:  # pragma: no cover
+        _auto_tune = None
+
+
+# Reject observers (auto tuning): callables taking (reason,
+# values) for every journaled rejection. Fail-soft: a bad
+# observer never breaks journaling or the scan.
+_REJECT_OBSERVERS = []
+
+
+def register_reject_observer(fn):
+    """Register a rejection observer (the trader registers the
+    auto tuner's observe_reject). Returns True when added."""
+    try:
+        if callable(fn) and fn not in _REJECT_OBSERVERS:
+            _REJECT_OBSERVERS.append(fn)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _notify_reject_observers(reason, values):
+    for _obs in list(_REJECT_OBSERVERS):
+        try:
+            _obs(reason, values or {})
+        except Exception:
+            pass
+
+
 # Decision memory (2026-11-17): fail-soft import — a missing
 # module leaves evaluation byte-identical. Lessons are context
 # only: evaluate_candidate journals which lesson ids were in
@@ -518,6 +557,11 @@ def make_engine():
     eng.MAX_OPEN = MAX_OPEN
     eng.DAILY_ENTRY_CAP = DAILY_ENTRY_CAP
     eng.MAX_GRAD_AGE_S = MAX_GRAD_AGE_S
+    # Pump rule (2026-12-02, owner order): the SELECT lane sells
+    # on the first pullback (tight 10% trail armed at entry, see
+    # grad.py). The raw control lane leaves the default off so
+    # its exits stay the old ladder for comparison.
+    eng.PUMP_TRAIL_ENABLED = True
     if _raw is not None:
         eng._safety_ok = _raw._no_safety_gate
         eng._veto_ok = _raw._no_veto
@@ -1893,6 +1937,7 @@ def _journal_rejection_in(d, cand, verdict, now):
             "values": verdict.get("values") or {}})
         j["recent"] = recent[-200:]
         d["select_journal"] = j
+        _notify_reject_observers(reason, verdict.get("values") or {})
     except Exception:
         pass
 
@@ -2327,16 +2372,17 @@ def _note_scan_stream(lane, n):
 
 
 def scan_once(engine, feed=None, gt_rows=None, now=None,
-              on_items=None, fresh_only=False):
+              on_items=None, fresh_only=False, fresh_first=False):
     """One detection cycle for the SELECT lane. Returns counters
     incl. select_rejected and a per-reason breakdown. Never
-    raises."""
+    raises. fresh_first (auto tuning): evaluate this cycle's
+    fresh stream candidates before stale watchlist retries."""
     out = {"stream": 0, "pools": 0, "watching": 0, "opened": 0,
            "skipped": 0, "dead": 0, "select_rejected": 0,
            "select_reasons": {}}
     try:
         return _scan_once(engine, feed, gt_rows, out, now, on_items,
-                          fresh_only)
+                          fresh_only, fresh_first)
     except Exception as e:
         logger.warning("grad_select scan_once failed: %s", e)
         return out
@@ -2492,7 +2538,7 @@ def recheck_chain_age(passed, engine, out, ff_ctxs, now=None,
 
 
 def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
-               fresh_only=False):
+               fresh_only=False, fresh_first=False):
     now = time.time() if now is None else now
     engine.ensure_ledger()
     # HIGH-2 (2026-11-21): gate() is fail-closed on ANY state
@@ -2635,6 +2681,20 @@ def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
             decided.append((cand, verdict))
         else:
             to_eval.append(cand)
+    # Queue priority (auto tuning, 2026-12-02): when the tuner
+    # says fresh-first, this cycle's stream candidates are
+    # evaluated before stale watchlist retries — a fresh
+    # graduation is the only kind that can still enter inside
+    # the 30s rule, while a stale retry burns one of the four
+    # evaluation slots on a candidate that is already too old.
+    # Ordering only: no candidate is dropped or reordered past
+    # another of the same kind.
+    if fresh_first and _auto_tune is not None:
+        try:
+            to_eval = _auto_tune.order_candidates(
+                to_eval, fresh_mints, True)
+        except Exception:
+            pass
     evaluated = []
     if to_eval:
         def _eval_one(cand):

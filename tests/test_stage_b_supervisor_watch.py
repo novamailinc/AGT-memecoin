@@ -103,15 +103,16 @@ class _Env:
         sup._start_child = _fake_start
         sup._stop_child = _fake_stop
         # Past the start grace period, so the watch judges the beat.
-        sup._child_started_ts = time.time() - 60.0
+        sup._child_started_ts = time.time() - (
+            sbd.TRADER_START_GRACE_S + 60.0)
         sup.child = FakeProc(os.getpid())
         sup.child_pid = os.getpid()
 
-    def beat(self, age_s, poll_count, pid=None):
+    def beat(self, age_s, poll_count, pid=None, ts=None):
         path = os.path.join(str(self.home), "run", "heartbeat.json")
         with open(path, "w", encoding="utf-8") as fh:
             json.dump({"beats": {"grad-select-trader": {
-                "ts": time.time() - age_s,
+                "ts": ts if ts is not None else time.time() - age_s,
                 "pid": pid if pid is not None else os.getpid(),
                 "poll_count": poll_count,
                 "last_signal_ts": time.time() - 5.0,
@@ -175,13 +176,87 @@ def test_frozen_poll_count_restarts_wedged_trader(
     env.beat(age_s=1.0, poll_count=42)
     ok, reason, _ = env.sup._trader_status(now)
     assert ok is True, reason
-    # Same poll count 11s later: the beat is fresh, the main loop
-    # is not progressing.
-    env.beat(age_s=1.0, poll_count=42)
-    assert env.sup._maybe_restart_trader(now + 11.0) == "restarted"
+    # Same poll count 121s later: the beat is fresh, the main loop
+    # is not progressing, and the full 120s stall window is spent.
+    # The beat is re-written fresh at the later time: a beat left
+    # at the first time would be stale by then, and staleness is
+    # a different restart reason.
+    env.beat(age_s=1.0, poll_count=42, ts=now + 120.0)
+    assert env.sup._maybe_restart_trader(now + 121.0) == "restarted"
     assert [r for r in env.journal()
             if r["event"] == "trader_restart"][0]["reason"] == \
         "trader-poll-stalled"
+
+
+def test_slow_first_poll_does_not_restart(tmp_path, monkeypatch):
+    # A first poll that takes a minute (backfill of up to 5 pages
+    # at a 15s HTTP timeout each, plus the evaluation) is a
+    # legitimate slow poll, not a wedge: the trader is working.
+    env = _Env(tmp_path, monkeypatch)
+    now = time.time()
+    env.beat(age_s=1.0, poll_count=1)
+    assert env.sup._trader_status(now)[0] is True
+    env.beat(age_s=1.0, poll_count=1, ts=now + 59.0)
+    assert env.sup._maybe_restart_trader(now + 60.0) == "ok"
+    assert env.starts == [] and env.stops == []
+    # Still inside the 120s stall window at 119s.
+    env.beat(age_s=1.0, poll_count=1, ts=now + 118.0)
+    assert env.sup._maybe_restart_trader(now + 119.0) == "ok"
+    assert env.starts == []
+
+
+def test_trader_stuck_past_full_window_restarts(
+        tmp_path, monkeypatch):
+    # The same frozen poll, past the full 120s window, still
+    # restarts: the window only forgives slow polls, not dead ones.
+    env = _Env(tmp_path, monkeypatch)
+    now = time.time()
+    env.beat(age_s=1.0, poll_count=1)
+    assert env.sup._trader_status(now)[0] is True
+    env.beat(age_s=1.0, poll_count=1, ts=now + 120.0)
+    assert env.sup._maybe_restart_trader(now + 121.0) == "restarted"
+    assert [r for r in env.journal()
+            if r["event"] == "trader_restart"][0]["reason"] == \
+        "trader-poll-stalled"
+
+
+def test_forced_restart_storm_hold(tmp_path, monkeypatch):
+    # Six starts inside the 600s storm window already: the next
+    # forced restart must hold instead of restarting. Before
+    # this fix the storm guard lived only in the child-exit
+    # branch, so a poll-stall loop restarted 13 times without
+    # ever holding.
+    env = _Env(tmp_path, monkeypatch)
+    now = time.time()
+    env.sup.starts = [now - 60 * i for i in range(6)]
+    env.beat(age_s=40.0, poll_count=42)  # stale beat: needs restart
+    assert env.sup._maybe_restart_trader(now) == "storm-hold"
+    assert env.sup.state == "storm-hold"
+    assert env.starts == [] and env.stops == []
+    assert "trader_storm_hold" in env.events()
+    rec = [r for r in env.journal()
+           if r["event"] == "trader_storm_hold"][0]
+    assert rec["starts_in_window"] == 6
+    assert rec["hold_s"] == sbd.STORM_HOLD_S
+
+
+def test_storm_hold_wait_restarts_fresh(tmp_path, monkeypatch):
+    # The hold stops the stalled trader, waits out the brake,
+    # clears the start history, and starts one fresh trader.
+    env = _Env(tmp_path, monkeypatch)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    env.sup.state = "storm-hold"
+    env.sup.starts = [time.time() - 60 * i for i in range(6)]
+    env.sup._verify_pending = {
+        "trader_pid": os.getpid(), "baseline_poll": 1,
+        "deadline": time.time() + 100.0}
+    env.sup._storm_hold_wait()
+    assert env.sup.state == "running"
+    assert len(env.stops) == 1  # the stalled child was stopped first
+    assert len(env.starts) == 1  # exactly one fresh child
+    assert len(env.sup.starts) == 1  # old starts cleared
+    assert env.sup._verify_pending is None
+    assert "trader_recovery_cancelled" in env.events()
 
 
 def test_advancing_poll_count_is_healthy(tmp_path, monkeypatch):
@@ -269,5 +344,7 @@ def test_supervisor_heartbeat_carries_live_state(
 def test_constants_are_the_rule():
     assert sbd.HEARTBEAT_EVERY_S == 5.0
     assert sbd.TRADER_BEAT_STALE_S == 15.0
-    assert sbd.TRADER_RECOVERY_VERIFY_TIMEOUT_S == 120.0
+    assert sbd.TRADER_START_GRACE_S == 60.0
+    assert sbd.TRADER_POLL_STALL_WINDOW_S == 120.0
+    assert sbd.TRADER_RECOVERY_VERIFY_TIMEOUT_S == 180.0
     assert sbd.CRASH_LOOP_EXITS == 3

@@ -60,12 +60,22 @@ LANE_LEDGER = os.path.join(TRADER_HOME, "grad_select_ledger.json")
 # watchdog deep pass 5 min). These numbers ARE the rule: the
 # trigger is 3 missed 5 second beats, the deep pass runs every
 # 5 minutes, and neither drifts nor weakens.
+# The verify wait and the deep-pass gap are sized to the
+# trader's real single-poll latency, not to the heartbeat
+# cadence: one poll does a GeckoTerminal backfill of up to
+# 5 pages at a 15s HTTP timeout each (75s worst case) plus
+# the evaluation, so a new trader's first poll can take well
+# over a minute. A 90s verify wait failed a healthy relaunch
+# (2026-12-02: poll still at 16 when the window closed, the
+# restart had landed), and a 6s deep-pass gap mistakes a slow
+# poll for a dead trader. The 180s verify wait and the 130s
+# gap sit above the 120s supervisor stall window.
 HEARTBEAT_S = 5.0
 TRIGGER_S = 15.0
 DEEP_PASS_EVERY_S = 300.0
-VERIFY_WAIT_S = 90.0
+VERIFY_WAIT_S = 180.0
 TRADER_BEAT_STALE_S = 15.0
-DEEP_PASS_GAP_S = 6.0
+DEEP_PASS_GAP_S = 130.0
 SUPERVISOR_STOP_WAIT_S = 15.0
 SUPERVISOR_STOP_KILL_AFTER_S = 10.0
 

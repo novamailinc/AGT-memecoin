@@ -94,6 +94,8 @@ def test_constants_are_the_rule():
     assert wd.HEARTBEAT_S == 5.0
     assert wd.TRIGGER_S == 15.0
     assert wd.DEEP_PASS_EVERY_S == 300.0
+    assert wd.VERIFY_WAIT_S == 180.0
+    assert wd.DEEP_PASS_GAP_S == 130.0
 
 
 def test_trigger_fires_after_15s(tmp_path, monkeypatch, capsys):

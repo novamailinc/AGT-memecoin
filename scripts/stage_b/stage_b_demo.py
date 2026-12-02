@@ -57,13 +57,24 @@ HEARTBEAT_EVERY_S = 5.0
 # cadence, in HOME/run/heartbeat.json) and its poll count, and
 # restarts the trader itself when that proof goes stale. These
 # numbers are hardcoded: they are the rule, not a tuning knob.
+# The stall window and grace are sized to the trader's real
+# single-poll latency, not to the heartbeat cadence: one poll
+# does a GeckoTerminal backfill of up to 5 pages at a 15s HTTP
+# timeout each (75s worst case) plus the evaluation, so a
+# legitimate poll can take well over a minute. A 10s window
+# killed a healthy-but-slow trader on its first poll, and the
+# restart repeated the same slow poll forever (2026-12-02,
+# 13 restarts, no trades). The 120s window sits above the
+# 75s backfill worst case plus evaluation; the 60s grace
+# covers startup plus the first poll getting underway; the
+# 180s recovery timeout lets a slow first poll verify.
 TRADER_BEAT_STALE_S = 15.0
-TRADER_START_GRACE_S = 15.0
-TRADER_POLL_STALL_WINDOW_S = 10.0
+TRADER_START_GRACE_S = 60.0
+TRADER_POLL_STALL_WINDOW_S = 120.0
 TRADER_FORCED_RESTART_GAP_S = 10.0
 CRASH_LOOP_EXITS = 3
 CRASH_LOOP_WINDOW_S = 120.0
-TRADER_RECOVERY_VERIFY_TIMEOUT_S = 120.0
+TRADER_RECOVERY_VERIFY_TIMEOUT_S = 180.0
 POLL_EVERY_S = 2.0
 MARKS_FAIL_CLOSED_S = 600.0
 LOG_MAX_BYTES = 50 * 1024 * 1024
@@ -419,14 +430,35 @@ class Supervisor:
 
     def _maybe_restart_trader(self, now):
         """Restart a dead/wedged trader while the supervisor stays
-        up. Returns ok / restarted / skipped-state / cooling-down.
-        Never runs when the state is paused-gate or
+        up. Returns ok / restarted / skipped-state / cooling-down /
+        storm-hold. Never runs when the state is paused-gate or
         halted-verdict: the trader is stopped by design there."""
         if self.state in ("paused-gate", "halted-verdict"):
             return "skipped-state"
         ok, reason, detail = self._trader_status(now)
         if ok:
             return "ok"
+        # Storm brake: the forced path must not restart forever.
+        # The 6 starts / 600s guard used to live only in the
+        # child-exit branch, so a poll-stall loop restarted 13
+        # times without ever holding (2026-12-02). Check it here
+        # too, before any forced restart, and before the
+        # cooling-down gap so a loop already over the brake
+        # holds at once instead of waiting out the gap first.
+        recent = [t for t in self.starts
+                  if now - t < STORM_WINDOW_S]
+        if len(recent) >= STORM_MAX_STARTS:
+            self._journal_trader_event("trader_storm_hold", {
+                "reason": reason,
+                "starts_in_window": len(recent),
+                "window_s": STORM_WINDOW_S,
+                "hold_s": STORM_HOLD_S})
+            print("stage-b supervisor: trader storm-hold "
+                  "(%d starts in %ss); holding %ss instead of "
+                  "restarting" % (len(recent), STORM_WINDOW_S,
+                                 STORM_HOLD_S), flush=True)
+            self.state = "storm-hold"
+            return "storm-hold"
         if now - self._last_forced_restart < \
                 TRADER_FORCED_RESTART_GAP_S:
             return "cooling-down"
@@ -457,7 +489,8 @@ class Supervisor:
         pending = self._verify_pending
         if not pending:
             return None
-        if self.state in ("paused-gate", "halted-verdict"):
+        if self.state in ("paused-gate", "halted-verdict",
+                          "storm-hold"):
             # The trader was stopped by design (gate breach or
             # verdict halt) while a recovery was pending: the
             # recovery is cancelled, not failed.
@@ -586,6 +619,30 @@ class Supervisor:
         idx = min(self.restarts, len(BACKOFF_LADDER) - 1)
         return BACKOFF_LADDER[idx]
 
+    def _storm_hold_wait(self):
+        """Wait out the storm brake, then start fresh. Used by
+        both the child-exit branch and the forced-restart path:
+        either way the supervisor stops trying for STORM_HOLD_S
+        instead of restarting in a loop. The supervisor lock
+        stays held, so the watchdog will not relaunch us while
+        we hold. Stops the (stalled) trader first; on the exit
+        branch the child is already gone, so the stop is a
+        no-op there."""
+        if self._verify_pending is not None:
+            self._journal_trader_event(
+                "trader_recovery_cancelled", {
+                    "trader_pid": self._verify_pending.get(
+                        "trader_pid"),
+                    "state": "storm-hold"})
+            self._verify_pending = None
+        self._stop_child()
+        self._write_heartbeat()
+        time.sleep(STORM_HOLD_S)
+        self.starts = []
+        self.state = "restarting"
+        if not self.stop_requested:
+            self._start_child()
+
     def run(self):
         if self.breach is not None:
             self.state = "paused-gate"
@@ -606,13 +663,10 @@ class Supervisor:
                     self.state = "restarting"
                     if action == "storm-hold":
                         self.state = "storm-hold"
-                        self._write_heartbeat()
-                        time.sleep(STORM_HOLD_S)
-                        self.starts = []
-                        self.state = "restarting"
                     else:
                         time.sleep(self._backoff())
-                    if not self.stop_requested:
+                    if not self.stop_requested and \
+                            self.state != "storm-hold":
                         self._start_child()
             # Trader watch: the supervisor heartbeat cannot prove
             # the trader is alive, so the trader's own beat and
@@ -620,6 +674,8 @@ class Supervisor:
             # by that same proof, never by this heartbeat alone.
             if self.state in ("running", "restarting"):
                 self._maybe_restart_trader(now)
+            if self.state == "storm-hold":
+                self._storm_hold_wait()
             self._check_trader_recovery(now)
             breach = None
             if self.state in ("running", "restarting", "storm-hold"):

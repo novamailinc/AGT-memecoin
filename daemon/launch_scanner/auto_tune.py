@@ -11,7 +11,7 @@ SPEED ONLY. The tuner decides four knobs from measured latency:
 * WebSocket reconnect urgency (mid-stream drops only)
 
 It NEVER touches a trading parameter. The tuner has no reference
-to any of them: not the 30 second entry rule, not the money
+to any of them: not the 120 second entry rule, not the money
 gates, not conviction, not veto, not one entry per mint, not the
 100 close rule, not stake size. Its output keys are exactly
 SPEED_KEYS; apply_settings() raises on anything else, and the
@@ -396,7 +396,7 @@ class AutoTuner:
 
             # Poll interval: fast while there is anything fresh
             # to evaluate or a quote retry pending in-window
-            # (more quote attempts inside the 30s entry window);
+            # (more quote attempts inside the 120s entry window);
             # slow when idle.
             active = now < self._activity_until
             want_poll = POLL_SECS_MIN if active else POLL_SECS_MAX

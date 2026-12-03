@@ -66,19 +66,19 @@ def test_output_keys_are_speed_only():
 
 
 def test_apply_settings_refuses_every_trading_key():
-    base = {"entry_max_age_s": 30.0, "poll_secs": 5.0}
+    base = {"entry_max_age_s": 120.0, "poll_secs": 5.0}
     for key in sorted(AT.TRADING_KEYS):
         try:
             AT.apply_settings(base, {key: 999})
         except ValueError:
             continue
         raise AssertionError("trading key accepted: %s" % key)
-    assert base == {"entry_max_age_s": 30.0, "poll_secs": 5.0}
+    assert base == {"entry_max_age_s": 120.0, "poll_secs": 5.0}
 
 
 def test_apply_settings_leaves_trading_values_untouched():
     base = {
-        "entry_max_age_s": 30.0,
+        "entry_max_age_s": 120.0,
         "daily_loss_usd": 3.00,
         "max_drawdown_pct": 10.0,
         "max_positions": 4,

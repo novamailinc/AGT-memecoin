@@ -229,12 +229,12 @@ v = GS.evaluate_candidate(eng, gt_nc, NOW)
 check("kept: backfill pool != migration pool still REJECTS noncanonical",
       v["verdict"] == "reject" and v["reason"] == "noncanonical_pool")
 
-# Rule A: an entry 31s after graduation still rejects.
+# Rule A: an entry 121s after graduation still rejects.
 _fake_curve_stats.mint = MINT_OK
 c_old = _stream_cand(MINT_OK, "OKONE")
-c_old["created_ts"] = NOW - 31
+c_old["created_ts"] = NOW - 121
 v = GS.evaluate_candidate(eng, c_old, NOW)
-check("kept: Rule A entry at 31s still REJECTS slow_entry",
+check("kept: Rule A entry at 121s still REJECTS slow_entry",
       v["verdict"] == "reject" and v["reason"] == "slow_entry")
 
 # A check that errors still refuses fail-closed through the

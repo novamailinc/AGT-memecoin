@@ -76,10 +76,18 @@ r = C.score_candidate(SKIP)
 check("SKIP: -1 candidate scores -1", r["score"] == -1)
 check("SKIP: tier SKIP", r["tier"] == "SKIP")
 
-BLOCK_AGE = dict(STRONG, grad_age_s=45.0)
+BLOCK_AGE = dict(STRONG, grad_age_s=121.0)
 r = C.score_candidate(BLOCK_AGE)
-check("BLOCK: age >30s blocks", r["tier"] == "BLOCK")
+check("BLOCK: age >120s blocks", r["tier"] == "BLOCK")
 check("BLOCK: age component is -10", r["components"]["grad_age_s"] == -10)
+
+# Dec 3 2026 owner order: the Rule A bar moved 30s to 120s, so a
+# 90s entry no longer blocks on age (it scores 0 there, STRONG
+# on the rest of the fixture).
+r = C.score_candidate(dict(STRONG, grad_age_s=90.0))
+check("age 90s no longer blocks (120s bar)", r["tier"] == "STRONG")
+check("age 90s component is 0, not -10",
+      r["components"]["grad_age_s"] == 0)
 
 r = C.score_candidate({})
 check("BLOCK: unknown age blocks (fail-closed)",
@@ -374,9 +382,9 @@ FIX_CLOSES = [
                         "select": dict(STRONG)}},
     {"mint": "B1", "symbol": "BLOCK1", "entry_ts": 1700000000.0,
      "close_ts": 1700001000.0, "pnl_usd": -15.0,
-     "entry_features": {"grad_age_s": 120.0, "mcap": 80000.0,
+     "entry_features": {"grad_age_s": 180.0, "mcap": 80000.0,
                         "liquidity": 30000.0,
-                        "select": dict(STRONG, grad_age_s=120.0)}},
+                        "select": dict(STRONG, grad_age_s=180.0)}},
 ]
 with open(os.path.join(FIX_HOME, "grad_select_ledger.json"),
           "w") as fh:

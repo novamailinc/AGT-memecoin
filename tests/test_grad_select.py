@@ -380,11 +380,12 @@ check("filter: backfill pool != migration pool REJECTED noncanonical",
 gt_unk = dict(gt_nc)
 gt_unk["mint"] = MINT_UNK
 gt_unk["pool_address"] = "AnyPool"
+gt_unk["created_ts"] = NOW - 180
 _fake_curve_stats.mint = MINT_UNK
 v = GS.evaluate_candidate(eng, gt_unk, NOW)
 # Dec 2 2026 owner order: an unresolvable migration is flagged
 # unknown_canonical and passes the canonical filter (measure
-# only). This fixture is 60s old, so Rule A still rejects it
+# only). This fixture is 180s old, so Rule A still rejects it
 # as slow_entry; the canonical flag is journaled, not the reason.
 check("filter: backfill with no migration record flagged (measure only)",
       v["verdict"] == "reject" and v["reason"] == "slow_entry"
@@ -423,24 +424,24 @@ check("rule A: entry at age 0s PASSES and stamps grad_age_s",
       and abs(v["values"].get("grad_age_s", -1) - 0) < 1)
 
 _fake_curve_stats.mint = MINT_OK
-v = GS.evaluate_candidate(eng, _aged_cand(MINT_OK, "OKONE", 30), NOW)
-check("rule A: entry at exactly 30s PASSES (boundary inclusive)",
+v = GS.evaluate_candidate(eng, _aged_cand(MINT_OK, "OKONE", 120), NOW)
+check("rule A: entry at exactly 120s PASSES (boundary inclusive)",
       v["verdict"] == "pass")
 
 _fake_curve_stats.mint = MINT_OK
-v = GS.evaluate_candidate(eng, _aged_cand(MINT_OK, "OKONE", 31), NOW)
-check("rule A: entry at 31s REJECTED slow_entry",
+v = GS.evaluate_candidate(eng, _aged_cand(MINT_OK, "OKONE", 121), NOW)
+check("rule A: entry at 121s REJECTED slow_entry",
       v["verdict"] == "reject" and v["reason"] == "slow_entry"
-      and abs(v["values"].get("grad_age_s", -1) - 31) < 1)
+      and abs(v["values"].get("grad_age_s", -1) - 121) < 1)
 
 _fake_curve_stats.mint = MINT_OK
-v = GS.evaluate_candidate(eng, _aged_cand(MINT_OK, "OKONE", 120), NOW)
-check("rule A: stream entry at 120s REJECTED slow_entry",
+v = GS.evaluate_candidate(eng, _aged_cand(MINT_OK, "OKONE", 180), NOW)
+check("rule A: stream entry at 180s REJECTED slow_entry",
       v["verdict"] == "reject" and v["reason"] == "slow_entry")
 
 # Rule A on GT-backfill (2026-11-21, exit-study Rule 1): the
 # backfill exemption is gone — a backfill row is gated on the
-# same 30s bar (age = now - created_ts, the pool's creation
+# same 120s bar (age = now - created_ts, the pool's creation
 # second). Backfill rows are minutes old by construction, so
 # in practice backfill is detection-only.
 MINT_BF = "SelMintBF1111111111111111111111111111111pump"
@@ -460,10 +461,10 @@ def _bf_cand(age_s):
 
 
 _fake_curve_stats.mint = MINT_BF
-v = GS.evaluate_candidate(eng, _bf_cand(120), NOW)
-check("rule A: backfill entry at 120s REJECTED slow_entry",
+v = GS.evaluate_candidate(eng, _bf_cand(240), NOW)
+check("rule A: backfill entry at 240s REJECTED slow_entry",
       v["verdict"] == "reject" and v["reason"] == "slow_entry"
-      and abs(v["values"].get("grad_age_s", -1) - 120) < 1
+      and abs(v["values"].get("grad_age_s", -1) - 240) < 1
       and v["values"].get("canonical_basis")
       == "recorder_migration_match")
 

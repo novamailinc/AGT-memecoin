@@ -10,7 +10,7 @@ filter stage and the entry stage) recomputes the age at entry time
 for stream candidates and rejects slow/unknown ones, journaled,
 popped, and marked dead. Backfill gated the same way since
 2026-11-21 (exit-study Rule 1): the backfill exemption is gone,
-so a backfill row older than 30s is rejected as slow_entry and
+so a backfill row older than 120s is rejected as slow_entry and
 one with no created_ts as unknown_grad_age, exactly like a
 stream candidate.
 
@@ -76,16 +76,16 @@ def _cand(mint, source, age_s=None, future_s=None):
 
 passed = [
     _cand("fresh10", "pumpportal-migration", age_s=10),      # keep
-    _cand("edge30", "pumpportal-migration", age_s=30.0),     # keep (==30)
-    _cand("slow301", "pumpportal-migration", age_s=30.1),    # slow_entry
-    _cand("slow45", "pumpportal-migration", age_s=45),        # slow_entry
-    _cand("slow261", "pumpportal-migration", age_s=261),      # slow_entry
-    _cand("nocreated", "pumpportal-migration"),               # unknown
-    _cand("future60", "pumpportal-migration", future_s=60),   # unknown
-    _cand("future4", "pumpportal-migration", future_s=4),     # keep (<5s skew)
-    _cand("bf1000", "geckoterminal-backfill", age_s=1000),    # slow_entry
-    _cand("bfnone", "geckoterminal-backfill"),                # unknown_grad_age
-    _cand("nosource", "", age_s=500),                         # slow_entry
+    _cand("edge120", "pumpportal-migration", age_s=120.0),   # keep (==120)
+    _cand("fast45", "pumpportal-migration", age_s=45),       # keep (Dec 3 2026: 120s bar)
+    _cand("slow121", "pumpportal-migration", age_s=121),     # slow_entry
+    _cand("slow261", "pumpportal-migration", age_s=261),     # slow_entry
+    _cand("nocreated", "pumpportal-migration"),              # unknown
+    _cand("future60", "pumpportal-migration", future_s=60),  # unknown
+    _cand("future4", "pumpportal-migration", future_s=4),    # keep (<5s skew)
+    _cand("bf1000", "geckoterminal-backfill", age_s=1000),   # slow_entry
+    _cand("bfnone", "geckoterminal-backfill"),               # unknown_grad_age
+    _cand("nosource", "", age_s=500),                        # slow_entry
 ]
 ledger = {"watchlist": {c["mint"]: dict(c) for c in passed},
           "dead_mints": {}}
@@ -96,25 +96,26 @@ result = gs.recheck_entry_age(passed, eng, out, entry_now=NOW)
 
 kept = {c["mint"] for c in result}
 check("keeps fresh stream + boundary + skew only",
-      kept == {"fresh10", "edge30", "future4"}, str(sorted(kept)))
-check("returns a new list without the stale eight",
-      len(result) == 3, str(len(result)))
+      kept == {"fresh10", "edge120", "fast45", "future4"},
+      str(sorted(kept)))
+check("returns a new list without the stale seven",
+      len(result) == 4, str(len(result)))
 
 d = eng._read()
 j = d.get("select_journal") or {}
 counts = j.get("counts") or {}
-check("journal counts slow_entry=5", counts.get("slow_entry") == 5,
+check("journal counts slow_entry=4", counts.get("slow_entry") == 4,
       str(counts))
 check("journal counts unknown_grad_age=3",
       counts.get("unknown_grad_age") == 3, str(counts))
 day = time.strftime("%Y-%m-%d", time.gmtime(NOW + 3600))
 by_day = (j.get("counts_by_day") or {}).get(day) or {}
 check("journal counts_by_day matches",
-      by_day.get("slow_entry") == 5
+      by_day.get("slow_entry") == 4
       and by_day.get("unknown_grad_age") == 3, str(by_day))
 recent = {r["mint"]: r for r in (j.get("recent") or [])}
-check("journal recent holds all eight rejects",
-      set(recent) == {"slow301", "slow45", "slow261", "nocreated",
+check("journal recent holds all seven rejects",
+      set(recent) == {"slow121", "slow261", "nocreated",
                       "future60", "bf1000", "bfnone", "nosource"},
       str(sorted(recent)))
 check("journal recent marks stage=entry_recheck",
@@ -123,23 +124,23 @@ check("journal recent marks stage=entry_recheck",
 check("journal recent records grad_age_s",
       recent["slow261"].get("values", {}).get("grad_age_s") == 261.0,
       str(recent.get("slow261")))
-check("watchlist popped the eight stale",
+check("watchlist popped the seven stale",
       set(d["watchlist"]) == kept, str(sorted(d["watchlist"])))
 dead = d.get("dead_mints") or {}
-check("dead_mints holds the eight stale",
-      set(dead) == {"slow301", "slow45", "slow261", "nocreated",
+check("dead_mints holds the seven stale",
+      set(dead) == {"slow121", "slow261", "nocreated",
                     "future60", "bf1000", "bfnone", "nosource"},
       str(sorted(dead)))
 check("dead_mints reason carries select: slow_entry",
-      dead["slow45"].get("reason") == "select: slow_entry",
-      str(dead.get("slow45")))
+      dead["slow121"].get("reason") == "select: slow_entry",
+      str(dead.get("slow121")))
 check("dead_mints reason carries select: unknown_grad_age",
       dead["nocreated"].get("reason") == "select: unknown_grad_age",
       str(dead.get("nocreated")))
-check("out select_rejected == 8", out.get("select_rejected") == 8,
+check("out select_rejected == 7", out.get("select_rejected") == 7,
       str(out))
 check("out select_reasons match",
-      out.get("select_reasons") == {"slow_entry": 5,
+      out.get("select_reasons") == {"slow_entry": 4,
                                     "unknown_grad_age": 3}, str(out))
 
 # No-op path: all fresh -> same list, no journal created.
@@ -201,8 +202,8 @@ else:
     NOW2 = 2_000_000.0
     chain_passed = [
         _ccand("chain10"),              # chain age 10s: keep
-        _ccand("chain30"),              # chain age 30s: keep (==30)
-        _ccand("chain31"),              # chain age 31s: reject
+        _ccand("chain120"),             # chain age 120s: keep (==120)
+        _ccand("chain121"),             # chain age 121s: reject
         _ccand("chain300"),             # chain age 300s: reject
         _ccand("noslot"),               # no slot in ctx: keep
         _ccand("badslot"),              # non-int slot: keep
@@ -211,8 +212,8 @@ else:
     ]
     chain_ctxs = {
         "chain10": {"migration_slot": 101},
-        "chain30": {"migration_slot": 102},
-        "chain31": {"migration_slot": 103},
+        "chain120": {"migration_slot": 102},
+        "chain121": {"migration_slot": 103},
         "chain300": {"migration_slot": 104},
         "noslot": {},
         "badslot": {"migration_slot": "x"},
@@ -224,14 +225,14 @@ else:
                     "dead_mints": {}}
     eng3 = FakeEngine(chain_ledger)
     out3 = {"select_rejected": 0, "select_reasons": {}}
-    clock = FakeClock({101: 10.0, 102: 30.0, 103: 31.0,
+    clock = FakeClock({101: 10.0, 102: 120.0, 103: 121.0,
                        104: 300.0, 105: 999.0, 106: 10.0},
                       raise_slots={105})
     res3 = gs.recheck_chain_age(chain_passed, eng3, out3, chain_ctxs,
                                 now=NOW2, clock=clock)
     kept3 = {c["mint"] for c in res3}
     check("chain-age keeps fresh/boundary/no-slot/bad-slot/clock-down",
-          kept3 == {"chain10", "chain30", "noslot", "badslot",
+          kept3 == {"chain10", "chain120", "noslot", "badslot",
                     "clockdown", "tranche10"}, str(sorted(kept3)))
     check("chain-age rejects exactly the two stale",
           len(res3) == 6, str(len(res3)))
@@ -242,7 +243,7 @@ else:
           counts3.get("slow_entry") == 2, str(counts3))
     recent3 = {r["mint"]: r for r in (j3.get("recent") or [])}
     check("chain-age journal marks stage=entry_recheck_chain",
-          set(recent3) == {"chain31", "chain300"}
+          set(recent3) == {"chain121", "chain300"}
           and all((r.get("values") or {}).get("stage")
                   == "entry_recheck_chain"
                   for r in recent3.values()), str(recent3))
@@ -252,7 +253,7 @@ else:
     check("chain-age watchlist popped the two stale",
           set(d3["watchlist"]) == kept3, str(sorted(d3["watchlist"])))
     check("chain-age dead_mints holds the two stale",
-          set(d3.get("dead_mints") or {}) == {"chain31", "chain300"},
+          set(d3.get("dead_mints") or {}) == {"chain121", "chain300"},
           str(sorted(d3.get("dead_mints") or {})))
     check("chain-age out select_rejected == 2",
           out3.get("select_rejected") == 2, str(out3))

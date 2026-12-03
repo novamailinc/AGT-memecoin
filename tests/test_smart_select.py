@@ -878,7 +878,7 @@ restore = _install_filter_fixture(
     _pass_index("SelMintCost1111111111111111111111111pump"),
     _PASS_CURVE, _FakeSaturation({}))
 try:
-    # Scan 10s after migration: inside Rule A's 30s ENTRY_MAX_AGE_S
+    # Scan 10s after migration: inside Rule A's 120s ENTRY_MAX_AGE_S
     # (2026-11-16 tuning) so the candidate reaches the cost gate.
     res = SS.scan_once(
         eng2,

@@ -253,7 +253,7 @@ check("dedupe: same mint never opens twice", res["opened"] == 0)
 # Dec 2 2026 owner order: the evidence filters no longer reject.
 # Serial and copycat evidence is flagged and conviction blocks
 # these fixtures; slow and many-trades curves are flagged and the
-# candidates fall through to Rule A (aged past 30s by the scan
+# candidates fall through to Rule A (aged past 120s by the scan
 # clock) or to the fire-first fallback.
 res = GR.scan_once(eng, feed=FakeFeed([_mig(MINT_SER, "SERONE")]),
                    now=NOW + 10)
@@ -277,31 +277,32 @@ check("filter: copycat reject journaled",
 
 res = GR.scan_once(eng, feed=FakeFeed([_mig(MINT_SLOW, "SLOWONE")]),
                    now=NOW + 30)
-# Age exactly 30s passes Rule A (boundary inclusive); the slow
-# curve is flagged, conviction reviews, and the fire-first
-# fallback opens it (a review is not a block in the raw lane).
+# Age 30s passes Rule A (well inside the 120s bar since the Dec 3
+# 2026 owner order); the slow curve is flagged, conviction
+# reviews, and the fire-first fallback opens it (a review is not
+# a block in the raw lane).
 check("filter: slow curve flagged, conviction reviews, fallback OPENS",
       res["opened"] == 1 and res.get("select_rejected") == 0)
 
 res = GR.scan_once(eng, feed=FakeFeed([_mig(MINT_MANY, "MANYONE")]),
-                   now=NOW + 40)
+                   now=NOW + 130)
 # The many-trades curve is flagged, not rejected; the candidate
-# falls through to Rule A, which rejects it at 40s old.
+# falls through to Rule A, which rejects it at 130s old.
 check("filter: many-trades curve flagged, Rule A rejects on age",
       res["opened"] == 0 and res.get("select_rejected") == 1
       and res.get("select_reasons") == {"slow_entry": 1})
 
 # rejected mints are never re-evaluated (dead_mints dedupes them)
 res = GR.scan_once(eng, feed=FakeFeed([_mig(MINT_SER, "SERONE")]),
-                   now=NOW + 50)
+                   now=NOW + 140)
 check("filter: rejected mint is not re-evaluated on re-arrival",
       res["opened"] == 0 and res.get("select_rejected") == 0
       and _journal().get("conviction_block") == 2)
 
 # ---------------- GT backfill: canonical match passes, mismatch rejects ----
 # Rule A (2026-11-21, exit-study Rule 1): the backfill exemption is
-# gone — a backfill row older than 30s is rejected slow_entry, and
-# only a fresh backfill row (graduated within 30s) opens. The old
+# gone — a backfill row older than 120s is rejected slow_entry, and
+# only a fresh backfill row (graduated within 120s) opens. The old
 # row uses MINT_FB (now dead: slow_entry) and the fresh row uses
 # MINT_FB2, so the exits section below has three open positions
 # (OK, SLOW, FB2).
@@ -312,8 +313,8 @@ check("filter: rejected mint is not re-evaluated on re-arrival",
 gt_old = {"mint": MINT_FB, "symbol": "FBONE", "created_ts": NOW - 500,
           "dex": "pumpswap", "pool_address": "PoolFB",
           "reserve_usd": 9000.0, "fdv_usd": 80000.0}
-res = GR.scan_once(eng, gt_rows=[gt_old], now=NOW + 60)
-check("filter: backfill at 560s REJECTED slow_entry (Rule A)",
+res = GR.scan_once(eng, gt_rows=[gt_old], now=NOW + 150)
+check("filter: backfill at 650s REJECTED slow_entry (Rule A)",
       res["opened"] == 0 and res.get("select_rejected") == 1
       and res.get("select_reasons") == {"slow_entry": 1})
 
@@ -329,18 +330,18 @@ check("filter: fresh backfill (10s) with pool match OPENS",
 gt_nc = {"mint": MINT_NC, "symbol": "NCONE", "created_ts": NOW - 300,
          "dex": "pumpswap", "pool_address": "OtherPool",
          "reserve_usd": 9000.0, "fdv_usd": 80000.0}
-res = GR.scan_once(eng, gt_rows=[gt_nc], now=NOW + 70)
+res = GR.scan_once(eng, gt_rows=[gt_nc], now=NOW + 160)
 check("filter: backfill with pool mismatch REJECTED (noncanonical)",
       res["opened"] == 0 and res.get("select_rejected") == 1
       and res.get("select_reasons") == {"noncanonical_pool": 1})
 
 # ---------------- unmeasurable candidates pass the filters -----------
 # Dec 2 2026 owner order: an unmeasurable candidate is flagged,
-# not rejected. This one is 80s old by the scan clock, so it
+# not rejected. This one is 170s old by the scan clock, so it
 # falls through to Rule A, which rejects it on age; the reason
 # is slow_entry, never unknown_curve.
 res = GR.scan_once(eng, feed=FakeFeed([_mig(MINT_UNK, "UNKONE")]),
-                   now=NOW + 80)
+                   now=NOW + 170)
 check("filter: unknown candidate passes filters, Rule A rejects on age",
       res["opened"] == 0 and res.get("select_rejected") == 1
       and res.get("select_reasons") == {"slow_entry": 1})
@@ -356,15 +357,15 @@ with eng._ledger_lock():
         "dex": "pumpswap", "pool_address": "PoolX",
         "source": "pumpportal-migration", "first_seen_ts": NOW}
     eng._write(d)
-res = GR.scan_once(eng, feed=FakeFeed([]), now=NOW + 90,
+res = GR.scan_once(eng, feed=FakeFeed([]), now=NOW + 180,
                    fresh_only=True)
 d = eng._read()
 check("fresh_only: unevaluated non-fresh watchlist row left alone",
       MINT_SLOW in d["watchlist"]
       and "select" not in d["watchlist"][MINT_SLOW]
       and res.get("select_rejected") == 0)
-res = GR.scan_once(eng, feed=FakeFeed([]), now=NOW + 100)
-# The planted row is 100s old by the scan clock, so Rule A
+res = GR.scan_once(eng, feed=FakeFeed([]), now=NOW + 190)
+# The planted row is 190s old by the scan clock, so Rule A
 # rejects it; the slow curve itself is only flagged.
 check("main loop: planted row evaluated (Rule A rejects on age)",
       res.get("select_rejected") == 1
@@ -394,7 +395,7 @@ GR._select = None
 try:
     res = GR.scan_once(
         eng, feed=FakeFeed([_mig(MINT_FRESH, "FRESHONE")]),
-        now=NOW + 110)
+        now=NOW + 200)
     check("fail-closed: missing select module rejects every entry",
           res["opened"] == 0 and res.get("select_rejected") == 1
           and res.get("select_reasons") == {"unknown_select": 1})

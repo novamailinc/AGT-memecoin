@@ -350,17 +350,23 @@ NOTIONAL_USD = 25.00    # CEO-ordered 2026-10-24: $1 -> $25/shot (paper only)
 MAX_OPEN = 20             # task terms (grad_raw runs 150; select is 20)
 DAILY_ENTRY_CAP = None    # NO daily cap by design; bankroll is the limit
 MAX_GRAD_AGE_S = 1800.0   # 30-min window, same as grad_raw
-ENTRY_MAX_AGE_S = 30.0    # Rule A (2026-11-16, CEO tuning on ledger
-                          # evidence): enter only within 30s of
-                          # graduation. Last 500 stored closes:
-                          # <=30s net +$8,235.72 (272 closes),
-                          # >30s net -$959.75 (228 closes).
+ENTRY_MAX_AGE_S = 120.0   # Rule A (2026-11-16, CEO tuning on ledger
+                          # evidence): enter only within 120s of
+                          # graduation. Backtest on the last 500
+                          # stored closes: <=30s net +$8,235.72
+                          # (272 closes), >30s net -$959.75 (228
+                          # closes). Owner order Dec 3 2026 loosens
+                          # the bar 30s to 120s: measured candidate
+                          # arrival ages since the paper account fix
+                          # were 55 to 103s, so 120 covers them
+                          # with margin while keeping a freshness
+                          # bound. Unknown age still fails closed.
 VERDICT_SAMPLE_CLOSES = 100
 
 # ---- the four filters: exact operational definitions -------------------
 # Owner order Dec 2 2026, loosen to the core: these thresholds
 # still mark the flag values the checks journal, but no threshold
-# rejects a candidate anymore. The blocking core is Rule A 30s,
+# rejects a candidate anymore. The blocking core is Rule A 120s,
 # a proven noncanonical pool, the conviction gate, the veto,
 # one entry per mint, and the money gates.
 SERIAL_MAX_LAUNCHES_24H = 3      # flag at >= 3 launches / trailing 24h
@@ -1791,8 +1797,9 @@ class RuleACheck(_cp.PreBuyCheck):
     creation second). Backfill rows are minutes old by
     construction, so in practice backfill becomes
     detection-only — a backfill coin qualifies only if it
-    graduated within the last 30 seconds. Fail-closed on
-    unknown or future-dated age. The 30s bar is unchanged."""
+    graduated within the last 120 seconds. Fail-closed on
+    unknown or future-dated age. The 120s bar (Dec 3 2026
+    owner order, was 30s)."""
     name = "rule_a"
     reads_chain = True
     unavailable_reason = "unknown_grad_age"
@@ -1888,7 +1895,7 @@ def _evaluate(engine, cand, now, values):
     or "">, "values": {...}}. Owner order Dec 2 2026 loosens
     the gate to the core: the four evidence filters measure
     and journal only, they never reject. A candidate is refused
-    only by the core: Rule A 30s, a proven noncanonical pool,
+    only by the core: Rule A 120s, a proven noncanonical pool,
     the conviction gate, the veto, one entry per mint, or the
     money gates. A check that errors still refuses fail closed
     through the pipeline required policy. Never raises."""
@@ -2401,7 +2408,7 @@ def recheck_entry_age(passed, engine, out, entry_now=None):
     the entry stage (before the fire-first contexts are built, so a
     stale candidate burns no entry RPC): for every candidate the
     age is recomputed at entry time (time.time(), not the scan-start
-    `now`); > ENTRY_MAX_AGE_S (30s) rejects as slow_entry, unknown
+    `now`); > ENTRY_MAX_AGE_S (120s) rejects as slow_entry, unknown
     or future-dated age rejects as unknown_grad_age — both
     fail-closed, journaled into select_journal with
     stage="entry_recheck", popped from the watchlist, and marked
@@ -2465,12 +2472,12 @@ def recheck_chain_age(passed, engine, out, ff_ctxs, now=None,
     an old migration as fresh: detection time says 0s, the chain
     says minutes. The fire-first ctx already fetched the migration
     tx for these fresh candidates, so its slot is free — no extra
-    RPC is spent here. Chain age > 30s rejects as slow_entry
+    RPC is spent here. Chain age > 120s rejects as slow_entry
     (stage="entry_recheck_chain"); a stale clock or a missing
     slot falls back to the detection-age verdict already earned
     (never weaker, never a new failure mode). GT-backfill
     candidates never reach this gate (they have no migration tx /
-    ctx). The 30s bar is unchanged. Pure gate on already-fetched
+    ctx). The 120s bar (Dec 3 2026 owner order, was 30s). Pure gate on already-fetched
     ctx slots: never raises, never blocks a fresh entry. `clock`
     is injectable for tests; otherwise the shared SlotClock is
     used. Same logic as grad_select._scan_once's inline gate —
@@ -2556,7 +2563,7 @@ def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
     # (fresh_only=True) is never gated: a fresh graduation in the
     # queue is the opposite of a rest. A scan carrying GT backfill
     # rows (gt_rows) is never gated either: the backfill is a
-    # 60s-cadence, age-sensitive path (Rule A: age <= 30s) on a
+    # 60s-cadence, age-sensitive path (Rule A: age <= 120s) on a
     # different vendor — skipping it would discard those rows for
     # the cycle and lose fresh entries.
     if not fresh_only and not gt_rows:
@@ -2685,7 +2692,7 @@ def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
     # says fresh-first, this cycle's stream candidates are
     # evaluated before stale watchlist retries — a fresh
     # graduation is the only kind that can still enter inside
-    # the 30s rule, while a stale retry burns one of the four
+    # the 120s rule, while a stale retry burns one of the four
     # evaluation slots on a candidate that is already too old.
     # Ordering only: no candidate is dropped or reordered past
     # another of the same kind.
@@ -2781,12 +2788,13 @@ def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
     # present an old migration as fresh: detection time says 0s,
     # the chain says minutes. The fire-first ctx already fetched
     # the migration tx for these fresh candidates, so its slot is
-    # free — no extra RPC is spent here. Chain age > 30s rejects
+    # free — no extra RPC is spent here. Chain age > 120s rejects
     # as slow_entry (stage="entry_recheck_chain"); a stale clock
     # or a missing slot falls back to the detection-age verdict
     # already earned (never weaker, never a new failure mode).
     # GT-backfill candidates never reach this gate (they have no
-    # migration tx / ctx). The 30s bar is unchanged.
+    # migration tx / ctx). The 120s bar (Dec 3 2026 owner order,
+    # was 30s).
     _clock = _slot_clock()
     if _clock is not None and ff_ctxs:
         _chain_stale = []

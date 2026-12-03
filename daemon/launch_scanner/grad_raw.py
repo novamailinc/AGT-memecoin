@@ -610,7 +610,7 @@ def _ff_tx_price(engine, sig, mint):
                                    sol_usd=holder.get("sol", 0.0))
     # Chain age (2026-11-17, SlotClock): the migration tx's slot
     # rides on the price info so the entry loop can measure Rule A
-    # from the create, not from detection — same 30s bar, zero
+    # from the create, not from detection — same 120s bar, zero
     # extra RPC (the tx was already fetched for pricing).
     if isinstance(info, dict):
         slot = res.get("slot")
@@ -876,7 +876,7 @@ def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
     # (fresh_only=True) is never gated: a fresh graduation in the
     # queue is the opposite of a rest. A scan carrying GT backfill
     # rows (gt_rows) is never gated either: the backfill is a
-    # 60s-cadence, age-sensitive path (Rule A: age <= 30s) on a
+    # 60s-cadence, age-sensitive path (Rule A: age <= 120s) on a
     # different vendor — skipping it would discard those rows for
     # the cycle and lose fresh entries.
     if not fresh_only and not gt_rows and _select is not None:

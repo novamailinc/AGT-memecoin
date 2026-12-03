@@ -22,8 +22,13 @@ closes; lessons log bands):
     bearish); it only ever subtracts, never blocks alone.
 
 Components (points):
-  grad_age_s:            0-5s +2, 5-15s +2, 15-30s 0, >30s -10
-                         (BLOCK), unknown -10 (BLOCK, fail-closed)
+  grad_age_s:            0-5s +2, 5-15s +2, 15-120s 0, >120s -10
+                         (BLOCK), unknown -10 (BLOCK, fail-closed).
+                         The block bar is Rule A's own constant
+                         (grad_select.ENTRY_MAX_AGE_S), 120s since
+                         the Dec 3 2026 owner order loosening it
+                         from 30s; the 30s calibration below is the
+                         historical evidence, not the live bar.
   mcap:                  <$50k +2, $50k-250k 0, $250k-1M 0, >=$1M -3,
                          unknown 0 (never farm)
   deployer_launches_24h: 1-2 +2, 0 -1, >=3 -10 (BLOCK),
@@ -127,12 +132,21 @@ def score_candidate(values):
     reasons = []
 
     # --- grad age (Rule A already passed; this is defence in
-    # depth: a >30s or unknown age here must never enter) ---
+    # depth: an age over the Rule A bar, or unknown, must never
+    # enter). The bar is Rule A's own constant, read lazily from
+    # grad_select so this module never imports grad_select at
+    # load time (grad_select imports this module). If that import
+    # ever fails, fall back to the old 30s bar, fail closed.
+    try:
+        from daemon.launch_scanner.grad_select import (
+            ENTRY_MAX_AGE_S as _rule_a_max_age_s)
+    except Exception:
+        _rule_a_max_age_s = 30.0
     age = _num(values.get("grad_age_s"))
     if age is None or age < -5.0:
         components["grad_age_s"] = _BLOCK
         reasons.append("unknown_grad_age")
-    elif age > 30.0:
+    elif age > _rule_a_max_age_s:
         components["grad_age_s"] = _BLOCK
         reasons.append("slow_entry")
     elif age <= 15.0:

@@ -134,7 +134,7 @@ check("conviction: serial deployer BLOCK -> fail + contradictory "
       "(verified fact)",
       obs["outcome"] == "fail" and obs["contradictory"] is True)
 obs = SR.conviction_observation(
-    dict(GOOD_VALUES, grad_age_s=45.0), freshness_s=10)
+    dict(GOOD_VALUES, grad_age_s=121.0), freshness_s=10)
 check("conviction: slow entry BLOCK -> fail, NOT contradictory "
       "(score judgement)",
       obs["outcome"] == "fail" and obs["contradictory"] is False)

@@ -73,7 +73,10 @@ TTG_MID_S = 60.0
 TTG_HIGH_S = 600.0
 CURVE_TRADES_MID = 100
 CURVE_TRADES_HIGH = 250
-ENTRY_FAST_S = 30.0        # Rule A bar; mirrors ENTRY_MAX_AGE_S
+ENTRY_FAST_S = 30.0        # Original 30s calibration bar (Dec 3
+                             # 2026: the live Rule A bar moved to
+                             # 120s; this journal-only scorer band
+                             # stays at the backtested 30s value).
 LIQ_MID_USD = 5000.0
 LIQ_HIGH_USD = 20000.0
 TOP10_MID_PCT = 20.0

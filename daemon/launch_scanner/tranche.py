@@ -459,7 +459,7 @@ def _scan_once(engine, feed, gt_rows, out, now, on_items=None,
     # (fresh_only=True) is never gated: a fresh graduation in the
     # queue is the opposite of a rest. A scan carrying GT backfill
     # rows (gt_rows) is never gated either: the backfill is a
-    # 60s-cadence, age-sensitive path (Rule A: age <= 30s) on a
+    # 60s-cadence, age-sensitive path (Rule A: age <= 120s) on a
     # different vendor — skipping it would discard those rows for
     # the cycle and lose fresh entries.
     if not fresh_only and not gt_rows:

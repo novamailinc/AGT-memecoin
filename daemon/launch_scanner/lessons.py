@@ -54,7 +54,9 @@ LEDGER_FILES = {
     "tranche_protect": "tranche_protect_ledger.json",
 }
 
-FAST_AGE_S = 30.0  # Rule A bar; mirrors grad_select.ENTRY_MAX_AGE_S
+FAST_AGE_S = 30.0  # Original 30s lesson band (Dec 3 2026: the live
+                   # Rule A bar moved to 120s; lesson banding stays
+                   # at the backtested 30s value).
 
 # Band edges, shared by the reflector and the tests. TTG = time
 # from coin creation to graduation (curve speed); curve_trades =

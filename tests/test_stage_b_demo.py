@@ -218,3 +218,173 @@ def test_child_env_enables_paper_account(tmp_path):
     with open(CONFIG_PATH, encoding="utf-8") as fh:
         config = json.load(fh)
     assert config["env"]["PAPER_ACCOUNT_ENABLED"] == "1"
+
+
+def test_intel_env_carries_streams(tmp_path):
+    """Regression (Dec 3 2026, Path A): the supervisor must pass
+    INTELLIGENCE_STREAMS to the intelligence daemon. Without it
+    the daemon reports unconfigured, status.json never goes ok,
+    and entry_guard refuses every entry (14 refusals Dec 3, all
+    no_status). The trader itself must NOT carry the key: it never
+    reads it, and the guard reads status.json, not the env."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    probe = (
+        "import json, os, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import stage_b_demo\n"
+        "sup = stage_b_demo.Supervisor()\n"
+        "print(json.dumps({\n"
+        "  'intel': sup._intel_env().get('INTELLIGENCE_STREAMS'),\n"
+        "  'trader_has_key': 'INTELLIGENCE_STREAMS' in sup._child_env(),\n"
+        "  'streams_const': stage_b_demo.INTEL_STREAMS,\n"
+        "  'home': sup._intel_env().get('FOREX_AGENT_HOME')}))\n"
+        % STAGE_B)
+    env = dict(os.environ)
+    env["STAGE_B_RUN_DIR"] = str(run_dir)
+    env["STAGE_B_HOME"] = str(tmp_path / "home")
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got["intel"] == got["streams_const"]
+    assert got["trader_has_key"] is False
+    assert got["home"] == str(tmp_path / "home")
+
+
+def test_intel_streams_parse_cleanly():
+    """The supervisor's stream constant must parse with zero
+    errors in the intelligence runtime, as pump + raydium program
+    addresses. A malformed entry would make the runtime degraded
+    and the guard would keep blocking."""
+    sys.path.insert(0, STAGE_B)
+    import stage_b_demo
+    from daemon.intelligence import runtime as intel_runtime
+    streams, errors = intel_runtime.parse_streams(
+        stage_b_demo.INTEL_STREAMS)
+    assert errors == [], errors
+    assert [s.key for s in streams] == ["pump", "raydium"]
+    assert streams[0].address == (
+        "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P")
+    assert streams[1].address == (
+        "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8")
+
+
+def test_intel_config_matches_supervisor():
+    sys.path.insert(0, STAGE_B)
+    import stage_b_demo
+    with open(CONFIG_PATH, encoding="utf-8") as fh:
+        config = json.load(fh)
+    section = config["intelligence_stage_b_dec_3_2026"]
+    assert section["streams"] == stage_b_demo.INTEL_STREAMS
+    assert section["date"] == "2026-12-03"
+    assert not any("intelligence daemon" in item
+                    for item in config["driver"]["not_running"])
+
+
+def test_supervisor_starts_and_stops_intel(tmp_path):
+    """The supervisor starts daemon.intelligence as a module child
+    with the stage-b home env, and stops it on request. Popen is
+    faked: no live daemon starts in the test."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    probe = (
+        "import json, os, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import stage_b_demo as S\n"
+        "calls = []\n"
+        "class FakeProc:\n"
+        "    def __init__(self, *a, **k):\n"
+        "        self.args = a\n"
+        "        self.kwargs = k\n"
+        "        self.pid = 4242\n"
+        "        self.terminated = False\n"
+        "    def poll(self):\n"
+        "        return None\n"
+        "    def terminate(self):\n"
+        "        self.terminated = True\n"
+        "    def wait(self, timeout=None):\n"
+        "        return 0\n"
+        "def fake_popen(*a, **k):\n"
+        "    p = FakeProc(*a, **k)\n"
+        "    calls.append(p)\n"
+        "    return p\n"
+        "S.subprocess.Popen = fake_popen\n"
+        "sup = S.Supervisor()\n"
+        "sup._start_intel()\n"
+        "p = calls[0]\n"
+        "out = {'cmd': p.args[0], 'cwd': p.kwargs.get('cwd'),\n"
+        "       'streams': p.kwargs.get('env', {}).get(\n"
+        "           'INTELLIGENCE_STREAMS'),\n"
+        "       'log': p.kwargs.get('stdout').name,\n"
+        "       'pid': sup.intel_pid,\n"
+        "       'restarts': sup.intel_restarts}\n"
+        "sup._stop_intel()\n"
+        "out['terminated'] = p.terminated\n"
+        "out['intel_after_stop'] = sup.intel\n"
+        "print(json.dumps(out))\n"
+        % STAGE_B)
+    env = dict(os.environ)
+    env["STAGE_B_RUN_DIR"] = str(run_dir)
+    env["STAGE_B_HOME"] = str(tmp_path / "home")
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got["cmd"] == [sys.executable, "-m", "daemon.intelligence"]
+    assert got["cwd"] == REPO_ROOT
+    assert got["streams"] == (
+        "pump=6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P,"
+        "raydium=675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8")
+    assert got["log"].endswith("intelligence.log")
+    assert got["pid"] == 4242
+    assert got["restarts"] == 1
+    assert got["terminated"] is True
+    assert got["intel_after_stop"] is None
+
+
+def test_intel_restart_brake(tmp_path):
+    """A crash looping intelligence daemon is held, not respun:
+    5 exits in 300s holds restarts for 300s. The brake only keeps
+    the guard blocking; it never opens a trade."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    probe = (
+        "import json, os, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import stage_b_demo as S\n"
+        "calls = []\n"
+        "class DeadProc:\n"
+        "    def __init__(self, *a, **k):\n"
+        "        self.pid = 4242 + len(calls)\n"
+        "    def poll(self):\n"
+        "        return 1\n"
+        "    def terminate(self):\n"
+        "        pass\n"
+        "    def wait(self, timeout=None):\n"
+        "        return 1\n"
+        "def fake_popen(*a, **k):\n"
+        "    p = DeadProc(*a, **k)\n"
+        "    calls.append(p)\n"
+        "    return p\n"
+        "S.subprocess.Popen = fake_popen\n"
+        "sup = S.Supervisor()\n"
+        "base = 1700000000.0\n"
+        "for i in range(6):\n"
+        "    sup._maybe_restart_intel(base + i * 10)\n"
+        "print(json.dumps({'starts': len(calls),\n"
+        "                  'hold_until': sup._intel_hold_until,\n"
+        "                  'base': base}))\n"
+        % STAGE_B)
+    env = dict(os.environ)
+    env["STAGE_B_RUN_DIR"] = str(run_dir)
+    env["STAGE_B_HOME"] = str(tmp_path / "home")
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got["starts"] == 5, got
+    assert got["hold_until"] > got["base"], got

@@ -4,6 +4,12 @@
 Supervises ONE trader only: scripts/grad-select-trader, against the
 fresh stage-b home (FOREX_AGENT_HOME, default
 /home/hatch/.forex-agent-stage-b) with PAPER_ACCOUNT_START=100.
+It also supervises ONE non trading child, the intelligence daemon
+(python3 -m daemon.intelligence), which writes
+<intelligence/status.json> under the same home so the entry
+guard's intelligence block clears on its own terms; the daemon
+never trades and keeps running through paused-gate and
+halted-verdict.
 
 Pattern: BAL autopilot (exclusive lock, child restart with backoff
 and storm guard, heartbeat JSON). Enforces the section 13 gates
@@ -39,6 +45,24 @@ CONFIG_PATH = os.path.join(REPO_ROOT, "scripts", "stage_b",
                            "stage_b_config.json")
 
 TRADER = os.path.join(REPO_ROOT, "scripts", "grad-select-trader")
+# Intelligence daemon (Dec 3 2026, owner order Path A): the entry
+# guard refuses ALL entries while intelligence status is
+# no_status, and nothing in Stage B wrote status.json, because
+# INTELLIGENCE_STREAMS was never configured. The supervisor runs
+# daemon.intelligence as a second, non trading child with these
+# streams so status.json goes ok and the guard clears on its own
+# terms. The streams are the repo's canonical program IDs for the
+# programs the trader's tokens flow through: the Pump.fun program
+# (the PumpPortal new token stream) and the Raydium AMM v4 program
+# (the GeckoTerminal new pool backfill). The code names no Stage B
+# stream list; this mapping is the address form of the trader's
+# own live sources.
+INTEL_STREAMS = (
+    "pump=6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P,"
+    "raydium=675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8")
+INTEL_CRASH_LOOP_EXITS = 5
+INTEL_CRASH_LOOP_WINDOW_S = 300.0
+INTEL_HOLD_S = 300.0
 LANE_LEDGER = os.path.join(HOME, "grad_select_ledger.json")
 PAPER_LEDGER = os.path.join(HOME, "paper_account", "ledger.json")
 KILLSWITCH_STATE = os.path.join(HOME, "killswitch", "state.json")
@@ -161,6 +185,15 @@ class Supervisor:
         self.child_pid = None
         self.state = "starting"
         self.gate_status = "ok"
+        # Intelligence daemon state (Dec 3 2026, Path A): a second,
+        # non trading child under this supervisor. It never trades,
+        # so its watch is a simple crash loop brake, not the
+        # trader's verified recovery path.
+        self.intel = None
+        self.intel_pid = None
+        self.intel_restarts = 0
+        self.intel_exits = []  # intel-exit timestamps (brake window)
+        self._intel_hold_until = 0.0
         self.peak_equity = None
         self.equity = None
         self.day_realized_pnl = 0.0
@@ -276,6 +309,98 @@ class Supervisor:
             pass
         self.child = None
         self.child_pid = None
+
+    def _intel_log_path(self):
+        return os.path.join(RUN_DIR, "intelligence.log")
+
+    def _intel_env(self):
+        """The trader's env plus INTELLIGENCE_STREAMS. The daemon
+        reads FOREX_AGENT_HOME (the stage-b home) for its state
+        dir and PYTHONPATH for its imports, both set by
+        _child_env; the streams are the only addition."""
+        env = self._child_env()
+        env["INTELLIGENCE_STREAMS"] = INTEL_STREAMS
+        return env
+
+    def _start_intel(self):
+        try:
+            if os.path.getsize(self._intel_log_path()) > LOG_MAX_BYTES:
+                os.replace(self._intel_log_path(),
+                           self._intel_log_path() + ".1")
+        except OSError:
+            pass
+        log = open(self._intel_log_path(), "ab")
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "daemon.intelligence"],
+            cwd=REPO_ROOT, env=self._intel_env(),
+            stdout=log, stderr=subprocess.STDOUT,
+            start_new_session=True)
+        log.close()
+        self.intel = proc
+        self.intel_pid = proc.pid
+        self.intel_restarts += 1
+        self._journal_trader_event("intel_start", {
+            "intel_pid": proc.pid, "restarts": self.intel_restarts})
+        print("stage-b supervisor: intelligence daemon started "
+              "pid=%s" % proc.pid, flush=True)
+
+    def _stop_intel(self, timeout=15):
+        if self.intel is None:
+            return
+        try:
+            self.intel.terminate()
+            try:
+                self.intel.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self.intel.kill()
+                self.intel.wait(timeout=10)
+        except Exception:
+            pass
+        self.intel = None
+        self.intel_pid = None
+
+    def _maybe_restart_intel(self, now):
+        """Keep the intelligence daemon running. Restarts a dead
+        child; a crash loop (5 exits in 300s) holds restarts for
+        300s instead of spinning. Never raises. A hold only keeps
+        the entry guard's intelligence block refusing, never opens
+        a trade: the daemon never trades."""
+        if self.stop_requested:
+            return
+        if self.intel is not None and self.intel.poll() is None:
+            return
+        if self.intel is not None:
+            ret = self.intel.poll()
+            self.intel = None
+            self.intel_pid = None
+            self.intel_exits = [t for t in self.intel_exits
+                                if now - t < INTEL_CRASH_LOOP_WINDOW_S]
+            self.intel_exits.append(now)
+            self._journal_trader_event("intel_exit", {
+                "returncode": ret,
+                "exits_in_window": len(self.intel_exits)})
+            if len(self.intel_exits) >= INTEL_CRASH_LOOP_EXITS:
+                self._intel_hold_until = now + INTEL_HOLD_S
+                self._journal_trader_event("intel_hold", {
+                    "hold_s": INTEL_HOLD_S,
+                    "exits_in_window": len(self.intel_exits)})
+                print("stage-b supervisor: intelligence daemon "
+                      "crash-looping (%d exits in %ss); holding "
+                      "restarts for %ss"
+                      % (len(self.intel_exits),
+                         INTEL_CRASH_LOOP_WINDOW_S, INTEL_HOLD_S),
+                      flush=True)
+                return
+        if now < self._intel_hold_until:
+            return
+        self._start_intel()
+
+    def _intel_status(self):
+        """The intelligence runtime's status.json, or None. Read
+        fresh each heartbeat; the supervisor heartbeat must never
+        claim the guard is clear on stale state."""
+        return _read_json(os.path.join(
+            HOME, "intelligence", "status.json"))
 
     def _gate_numbers(self):
         """Returns (equity, day_realized_pnl, drawdown_pct, marks_ok).
@@ -580,11 +705,17 @@ class Supervisor:
 
     def _write_heartbeat(self):
         beat = self._read_trader_beat()
+        intel_status = self._intel_status()
         hb = {
             "ts": time.time(),
             "supervisor_pid": os.getpid(),
             "trader_pid": self.child_pid,
             "trader_state": self.state,
+            "intel_pid": self.intel_pid,
+            "intel_state": ((intel_status or {}).get("state")
+                            or ("starting" if self.intel is not None
+                                else "not_running")),
+            "intel_restarts": self.intel_restarts,
             "restarts": self.restarts,
             "uptime_s": round(time.time() - self.start_ts, 1),
             "poll_count": self.polls,
@@ -657,6 +788,13 @@ class Supervisor:
             self.state = "halted-verdict"
         else:
             self._start_child()
+        # The intelligence daemon never trades: it runs under this
+        # supervisor in every state, including paused-gate and
+        # halted-verdict, so its status.json stays fresh and the
+        # entry guard's intelligence block clears on its own terms
+        # whenever trading resumes. Started after the trader so a
+        # deployment marker refusal leaves no orphaned child.
+        self._start_intel()
         last_hb = 0.0
         while not self.stop_requested:
             now = time.time()
@@ -679,6 +817,9 @@ class Supervisor:
             # by that same proof, never by this heartbeat alone.
             if self.state in ("running", "restarting"):
                 self._maybe_restart_trader(now)
+            # Intelligence watch: same loop, own brake. It runs in
+            # every state, not just while the trader runs.
+            self._maybe_restart_intel(now)
             if self.state == "storm-hold":
                 self._storm_hold_wait()
             self._check_trader_recovery(now)
@@ -701,6 +842,7 @@ class Supervisor:
                 last_hb = now
             time.sleep(POLL_EVERY_S)
         self._stop_child()
+        self._stop_intel()
         self._write_heartbeat()
         return 0
 

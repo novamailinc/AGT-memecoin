@@ -6,13 +6,12 @@
     "evidence": "Probe 2026-11-30: gates off -> debit 25 refused 'mandatory gates off'; gates on + thresholds -> debit 25 ok, debit 125 refused 'spendable cash $75.00 < stake $125.00'."
   },
   "driver": {
-    "description": "The real October driver: 5s loop, PumpPortal migration WebSocket primary + GeckoTerminal newest-pools backfill every 60s, DexScreener pricing, exit polling, heartbeat thread. Since Dec 2 2026 the loop also runs the hardcoded auto tuner (speed knobs only, journaled), the trader heartbeat carries live state (poll count, positions, closes, last signal time), and the supervisor watches the trader's own beat and poll count and restarts it when that proof goes stale.",
+    "description": "The real October driver: 5s loop, PumpPortal migration WebSocket primary + GeckoTerminal newest-pools backfill every 60s, DexScreener pricing, exit polling, heartbeat thread. Since Dec 2 2026 the loop also runs the hardcoded auto tuner (speed knobs only, journaled), the trader heartbeat carries live state (poll count, positions, closes, last signal time), and the supervisor watches the trader's own beat and poll count and restarts it when that proof goes stale. Since Dec 3 2026 the supervisor also runs the intelligence daemon (pump + raydium program streams) so its status.json goes ok and the entry guard's intelligence block clears on its own terms.",
     "not_running": [
       "daemon/grad_cycle.py (draft, started by nothing)",
       "daemon/supervisor.py (forex state library, starts nothing)",
       "scripts/supervisor roster (would start every lane plus the deadlocked Live10 mirror against the same $100 account)",
       "scripts/live10-demo-mirror (deadlocked by design, superseded by this funding decision)",
-      "intelligence daemon (feeds fusion only; not on the trade-loop path)",
       "MainnetExecutor / execution_seam (no live execution path; demo terminates at SimulationExecutor)"
     ],
     "trader": "scripts/grad-select-trader"
@@ -29,6 +28,16 @@
     "note": "The auto tuner still refuses entry_max_age_s as a trading key at runtime (TRADING_KEYS); the 120s value is set in code by this owner order, never by the tuner.",
     "what_changed": "ENTRY_MAX_AGE_S 30.0 to 120.0 in daemon/launch_scanner/grad_select.py (Rule A, the recheck_entry_age helper, and the SlotClock chain age gate all read the same constant, so one change covers every Rule A check). Conviction carried its own hardcoded 30s defence in depth block (daemon/launch_scanner/conviction.py score_candidate), which would have blocked every 31 to 120s entry AFTER it passed Rule A, silently defeating this order; it now reads grad_select.ENTRY_MAX_AGE_S (lazy import, falls back to the old 30s bar fail closed if the import ever fails) and its tests moved the BLOCK fixture from 45s to 121s. Rule A comments in grad_select.py, grad_raw.py, tranche.py, tranche_protect.py, and auto_tune.py updated to the 120s bar. This config entry_gate_and_exit_ladder entry updated to 120s. Regression test tests/test_entry_max_age_120.py asserts the constant, the config agreement, the conviction agreement, and the 119s pass / 121s reject boundary.",
     "what_stays": "The 120s bar is still a freshness bound: unknown age fails closed, chain age over 120s rejects as slow_entry. The entry price requote rule (30s freshness, separate rule) is untouched. Money gates (section 13), conviction, veto, one entry per mint, 100 close verdict rule, stake size, hard stop, pump rule trailing stop all untouched. The bear score entry speed band and the lessons fast/slow band stay at the original 30s calibration bar (journal and lesson analysis only, they never gate an entry); their comments now say so."
+  },
+  "intelligence_stage_b_dec_3_2026": {
+    "authority": "Owner order Dec 3 2026: Zenas tapped 'Path A, wire intelligence in' after Nova reported the entry guard refuses ALL entries while intelligence status is no_status, because nothing in Stage B writes intelligence/status.json and INTELLIGENCE_STREAMS is not configured.",
+    "date": "2026-12-03",
+    "measurement": "14 intelligence guard refusals in the trader log, latest 16:07:23 UTC Dec 3 2026, all reason no_status. intelligence/status.json did not exist under the stage-b home; INTELLIGENCE_STREAMS was absent from the trader env. A candidate at 15:54 UTC Dec 3 passed the price check and was still refused by this guard.",
+    "streams": "pump=6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P,raydium=675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+    "stream_choice": "The code names no Stage B stream list. The streams are the repo's canonical program IDs for the programs the trader's tokens flow through: the Pump.fun program (the PumpPortal new token stream) and the Raydium AMM v4 program (the GeckoTerminal new pool backfill). This is the address form of the trader's own live sources, not a literal pass through of a feed URL.",
+    "what_changed": "scripts/stage_b/stage_b_demo.py now starts daemon.intelligence as a second, non trading child under the Stage B supervisor (python3 -m daemon.intelligence, same home and env as the trader plus INTELLIGENCE_STREAMS), restarts it when it dies with a 5 exits in 300s brake holding restarts 300s, and reports its pid, status.json state, and restart count in the supervisor heartbeat. It keeps running through paused-gate and halted-verdict. The driver not_running line for the intelligence daemon is removed.",
+    "what_stays": "The fail closed design is untouched: with no streams configured the daemon reports unconfigured and the guard still refuses every entry; a degraded stream or a stale status.json still blocks. The daemon never trades. No trading rule changes in this commit: the 120s entry rule, section 13 money gates, conviction, veto, one entry per mint, 100 close verdict rule, stake size, entry requote rule, hard stop, and pump rule trailing stop are all unchanged.",
+    "volume_note": "The Pump.fun program is very high volume. On bootstrap the runtime catches up up to 8 pages of 251 signatures with one getTransaction per signature, sequentially, so the first status.json may take a long time to appear and may land degraded if RPC cannot keep up. That fails closed (guard still blocks, no trades) and is verified live after the supervisor restart."
   },
   "entry_price_fix": {
     "active": true,

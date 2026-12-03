@@ -33,6 +33,7 @@
   "env": {
     "AGT_GRAD_CYCLE_ENABLED": "unset (legacy loop runs)",
     "FOREX_AGENT_HOME": "/home/hatch/.forex-agent-stage-b",
+    "PAPER_ACCOUNT_ENABLED": "1",
     "PAPER_ACCOUNT_GATES_ENABLED": "1",
     "PAPER_ACCOUNT_MAX_DAILY_LOSS_USD": "3.00",
     "PAPER_ACCOUNT_MAX_DATA_AGE_S": "120",

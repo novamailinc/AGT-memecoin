@@ -220,6 +220,11 @@ class Supervisor:
         # ("mandatory gates off; entry blocked fail-closed"), and
         # the demo fill refuses when the impact cap or max data
         # age is unset. Thresholds are the section 13 numbers.
+        # PAPER_ACCOUNT_ENABLED is required too: entry_guard
+        # refuses every entry without it ("shared paper account
+        # not enabled"), so leaving it unset blocks all trading
+        # even with the gates on.
+        env["PAPER_ACCOUNT_ENABLED"] = "1"
         env["PAPER_ACCOUNT_GATES_ENABLED"] = "1"
         env["PAPER_ACCOUNT_MAX_DAILY_LOSS_USD"] = "3.00"
         env["PAPER_ACCOUNT_MAX_DRAWDOWN_PCT"] = "10"

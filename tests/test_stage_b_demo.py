@@ -187,3 +187,34 @@ def test_supervisor_refuses_second_instance(tmp_path):
         assert proc.returncode == 2, (proc.returncode,
                                        proc.stdout, proc.stderr)
         assert "already running" in proc.stderr
+
+
+def test_child_env_enables_paper_account(tmp_path):
+    """Regression: the supervisor must pass PAPER_ACCOUNT_ENABLED=1
+    to the trader. entry_guard refuses every entry without it
+    ("shared paper account not enabled"), so a missing key silently
+    blocks all trading even with the gates on (Dec 3 2026: 3 days,
+    0 trades, guard refusals in the trader log)."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    probe = (
+        "import json, os, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import stage_b_demo\n"
+        "env = stage_b_demo.Supervisor()._child_env()\n"
+        "print(json.dumps({k: env.get(k) for k in %r}))\n"
+        % (STAGE_B, ["PAPER_ACCOUNT_ENABLED"] + sorted(GATE_ENV)))
+    env = dict(os.environ)
+    env["STAGE_B_RUN_DIR"] = str(run_dir)
+    env["STAGE_B_HOME"] = str(tmp_path / "home")
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    child_env = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert child_env["PAPER_ACCOUNT_ENABLED"] == "1"
+    for key, value in GATE_ENV.items():
+        assert child_env[key] == value, key
+    with open(CONFIG_PATH, encoding="utf-8") as fh:
+        config = json.load(fh)
+    assert config["env"]["PAPER_ACCOUNT_ENABLED"] == "1"

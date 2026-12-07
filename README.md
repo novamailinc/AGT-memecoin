@@ -308,10 +308,8 @@ memecoins, not forex.
 
 ## License
 
-<p><img src="https://raw.githubusercontent.com/segz7448/NSAL/main/assets/nova-inc-logo.svg" alt="NOVA INC. (animated logo)" width="168" height="36"></p>
+<p><a href="https://license.novamail.store"><img src="https://raw.githubusercontent.com/segz7448/NSAL/main/assets/nova-inc-logo.svg" alt="NOVA INC. (animated logo)" width="168" height="36"></a></p>
 
-Licensed under the Nova Source Available License (NSAL) version 1.0. See the LICENSE file.
+Licensed under the [Nova Source Available License (NSAL)](https://license.novamail.store) version 1.0. See the LICENSE file.
 
-Copyright (c) 2026 Novamailinc Licensed under the Nova Source Available License (NSAL) version 1.0. See the LICENSE file. Commercial use requires a written agreement.
-
-Demo/research software; not financial advice.
+Copyright (c) 2026 Novamailinc Licensed under the [Nova Source Available License (NSAL)](https://license.novamail.store) version 1.0. See the LICENSE file. Commercial use requires a written agreement.

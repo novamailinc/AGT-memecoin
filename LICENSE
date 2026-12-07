@@ -1,0 +1,419 @@
+Nova Source Available License (NSAL)
+Version 1.0
+
+STATUS: This is the final stable release, Version 1.0, of a source available
+license. Legal review by a licensed attorney is recorded as a completed
+project milestone (see legal/LEGAL-REVIEW.md).
+
+This license text is universal. It names no particular Licensor. The person or
+entity that owns a piece of software and applies this license to it is the
+Licensor of that software and supplies the notice described in Section 1.1
+(see templates/copyright-notice.txt). Applying this license does not make
+anyone else a Licensor, owner, partner or representative of the Licensor.
+
+----------------------------------------------------------------------
+THE NOTICE (supplied by each Licensor, outside this text)
+
+  Copyright (c) [YEAR] [COPYRIGHT HOLDER]
+  Licensed under the Nova Source Available License (NSAL) version 1.0.
+  Commercial licensing contact: [CONTACT OF THE COPYRIGHT HOLDER]
+  Governing law and venue (optional): [IF THE LICENSOR CHOOSES ONE]
+----------------------------------------------------------------------
+
+1. DEFINITIONS
+
+1.1  "Copyright Holder" means the person or entity that owns the copyright in a
+     given piece of work. "Licensor" means the Copyright Holder named in the
+     notice that accompanies the Covered Software, and, for a part of the
+     Covered Software that the notice does not cover, the Copyright Holder of
+     that part (including a Contributor or a modifier as to their own work).
+     Each Licensor grants rights only in what that Licensor owns or has the
+     authority to license.
+1.2  "Covered Software" means the software, documentation and other material
+     that carries the notice, in Source Form or Object Form, together with any
+     Modification that has been distributed under this license.
+1.3  "Original Work" means Covered Software as first released by the Licensor
+     under this license, before any Modification by You.
+1.4  "Modification" means any change, addition or deletion made to Covered
+     Software, and any work that contains Covered Software or is derived from
+     it. "Original Modification" means the part of a Modification that is
+     original authorship of a person, as opposed to material copied from the
+     Original Work or from another source.
+1.5  "Derivative Work" means a work based on the Original Work that, as a
+     whole, is an original work of authorship. A Derivative Work is a
+     Modification. Software that only interoperates with Covered Software
+     through published interfaces, calls it as a separate program, or is
+     linked to it without copying or being derived from its code, is not a
+     Modification and is not Covered Software.
+1.6  "You" means an individual or entity exercising rights under this license.
+     "Licensee" means You. For an entity, acts of its employees, contractors
+     and agents within the scope of their work for it are acts of the entity.
+1.7  "Source Form" means the preferred form for making modifications,
+     including source code, documentation source and configuration files.
+     "Object Form" means any form that results from mechanical transformation
+     or translation of Source Form, including compiled binaries, application
+     packages, container images and generated documentation.
+1.8  "Distribution" (to "Distribute") means making a copy of Covered Software
+     available to anyone other than You, in Source Form or Object Form, by any
+     means. Letting others use a running copy over a network, without giving
+     them a copy, is not Distribution (it is addressed in Section 1.10(b)).
+1.9  "Contribution" means any work of authorship that You intentionally submit
+     to a Licensor for inclusion in Covered Software. "Contributor" means a
+     person or entity that owns the copyright in a Contribution.
+1.10 "Commercial Use" means any of the following, whether done alone or with
+     others, and whatever the label You give it:
+     (a) selling, licensing, sublicensing, renting, leasing or otherwise
+         charging for Covered Software or a Modification, or for access to
+         it, or Distributing it as part of a product, bundle or service for
+         which You or anyone receives consideration;
+     (b) running Covered Software or a Modification for the benefit of others
+         (hosted, managed, software-as-a-service, API or similar service) in
+         return for consideration, or where You gain a commercial advantage,
+         such as advertising revenue, paid upgrades, customer acquisition or
+         a data or traffic benefit. Hosting for others free of charge and
+         without any commercial advantage is not Commercial Use under this
+         paragraph;
+     (c) using Covered Software or a Modification to operate or support the
+         business activities of a for-profit organization, or of a person
+         acting in a business or professional capacity, including deploying it
+         in that organization's production or business operations, other than
+         Evaluation and Permitted Personal Learning;
+     (d) using Covered Software or a Modification in work performed for a
+         client or employer for compensation, including contracting,
+         consulting and freelance work;
+     (e) Distributing it through a commercial marketplace, white-label,
+         OEM, resale or bundling arrangement for consideration;
+     (f) any use of a Modification that would be Commercial Use if the use
+         were of the Original Work. Making a Modification never changes the
+         character of a use.
+     Whether a use is Commercial Use depends on what is done and for whose
+     benefit, not on the legal status of the person doing it alone.
+     Receiving donations or sponsorship is not by itself Commercial Use, as
+     long as the giver receives no access, feature, upgrade, support or other
+     consideration in return; a paid tier, perk or support contract is
+     Commercial Use under (a) or (b).
+1.11 "Noncommercial Purpose" means personal use, education and coursework,
+     academic and scientific research, experimentation, learning, hobby
+     projects, and use by a charitable, educational, public-interest or
+     government body for its own mission, in each case only to the extent the
+     use is not Commercial Use. If a use falls within Section 1.10, Section
+     1.10 prevails.
+1.12 "Permitted Personal Learning" means studying, running and experimenting
+     with Covered Software by an individual for their own learning, on their
+     own time and equipment or equipment lawfully made available for that
+     purpose, without using it for an employer's or client's operations or for
+     compensation. An employee learning at home on personal time is within
+     it. The same employee deploying the software for the employer's business
+     is within Section 1.10(c).
+1.13 "Evaluation" means testing Covered Software for up to 30 days, in total
+     for You and Your affiliated organizations, per Licensor and per version
+     of the Original Work, to decide whether to ask for a Commercial
+     Agreement, without production use and without serving real customers or
+     operations. A new copy, new account, new team or new affiliate does not
+     start a new evaluation period. In this Section, "affiliated
+     organizations" means organizations that control, are controlled by, or
+     are under common control with You.
+1.14 "Commercial Agreement" means a written agreement that meets Section 3.2.
+1.15 "Authorized Representative" means a person who holds documented
+     authority to bind the Licensor or You, as the case may be, in a
+     Commercial Agreement. A person who merely works for a party is not an
+     Authorized Representative without documented authority.
+
+2. GRANT OF COPYRIGHT LICENSE
+
+2.1  Subject to this license, each Licensor grants You a worldwide,
+     non-exclusive, royalty-free, non-transferable license, under the
+     copyrights that Licensor owns in the Covered Software, to do the
+     following for any Noncommercial Purpose and for Evaluation:
+     (a) view, download, copy and study the Covered Software;
+     (b) run and test the Covered Software;
+     (c) prepare Modifications;
+     (d) Distribute the Covered Software and Your Modifications, in Source
+         Form or Object Form, if You meet Section 4.
+2.2  The license continues for each recipient who complies with this license.
+     A recipient receives the license directly from each Licensor of the
+     portions they receive. You do not sublicense. When You Distribute, You
+     make a copy available under this license; You do not grant a separate
+     sublicense and You cannot give a recipient more rights than You hold.
+2.3  Rights not expressly granted are reserved by the Licensor. In particular,
+     no right to Commercial Use is granted by this license. No license is
+     granted by implication, estoppel or course of dealing.
+2.4  Ordinary Noncommercial Purpose use needs no request, notice or approval.
+
+3. COMMERCIAL USE REQUIRES WRITTEN AGREEMENT
+
+3.1  You may not engage in Commercial Use of any part of the Covered Software
+     unless You hold a Commercial Agreement from the Licensor of that part.
+     The Licensor may grant a Commercial Agreement free of charge or for a
+     fee, and may refuse it.
+3.2  A Commercial Agreement must be in writing; be signed, or accepted
+     electronically, by the Licensor or its Authorized Representative and by
+     You or Your Authorized Representative; and identify the covered software,
+     the authorized activities, the scope, the term and any other conditions.
+     A request, an acknowledgement, a discussion, silence, delay, past
+     tolerance or an unsigned draft is not a Commercial Agreement.
+3.3  A Commercial Agreement covers only the portions of the Covered Software
+     that the signing Licensor owns or has authority to license. If the
+     Covered Software contains portions owned by other Copyright Holders, You
+     need a Commercial Agreement from each of them for Commercial Use of
+     their portions, unless the Licensor states in the Commercial Agreement
+     that it has that authority.
+3.4  A Commercial Agreement is personal to You and does not transfer to a
+     successor, affiliate or assignee unless it says so. It ends under its own
+     terms.
+
+4. REDISTRIBUTION
+
+4.1  You may Distribute Covered Software and Your Modifications in Source Form
+     or Object Form, for Noncommercial Purposes only, if You:
+     (a) give every recipient a copy of this license text;
+     (b) keep all copyright, patent, trademark, attribution and NSAL notices
+         from the Source Form, and put the notice and a pointer to this
+         license where a recipient will see it (in Object Form, in
+         documentation, a notices file or an about screen), together with
+         the NOVA INC. logo and the logo notice file as Section 11.4
+         requires;
+     (c) mark each changed file or component as changed, say what You changed
+         and who changed it, and do not remove earlier change notices;
+     (d) include any notices file (for example NOTICE) that came with the
+         Covered Software, keeping its content unmodified.
+     You may add Your own copyright notice and attribution to Your Original
+     Modifications.
+4.2  The Object Form rule above applies to application packages, containers,
+     bundles and documentation distributed with the software. Bundling Covered
+     Software with other software does not change the license of the other
+     software, and does not authorize Commercial Use.
+4.3  Third-party components keep their own licenses. This license does not
+     relicense them. You must keep their notices and meet their terms.
+4.4  Commercial Distribution (Section 1.10(a) and (e)) needs a Commercial
+     Agreement.
+4.5  This license does not require You to publish source code of Your
+     Modifications, or of independent software that is not a Modification.
+
+5. OWNERSHIP, MODIFICATIONS AND COMBINED WORKS
+
+5.1  Nothing in this license transfers copyright. A Copyright Holder keeps
+     ownership of their own work. No one acquires copyright by adopting,
+     modifying or distributing Covered Software under this license.
+5.2  You own Your Original Modifications. The Licensor of the Original Work
+     does not own them merely because they modify the Original Work.
+5.3  The Licensor of the Original Work grants rights only in the Original
+     Work. It grants no rights in Your Original Modifications, and You grant
+     none in the Original Work.
+5.4  When You Distribute a Modification, You (as Copyright Holder of Your
+     Original Modifications) license Your Original Modifications to every
+     recipient under this license, as Licensor of that portion, for
+     Noncommercial Purposes. This is a condition of Distribution. You are not
+     required to Distribute. A Modification You never Distribute is licensed
+     to no one by this section. You keep all rights not granted, including
+     the right to license Your Original Modifications commercially to anyone
+     on any terms.
+5.5  Commercial Use of a Modification that contains both the Original Work and
+     Your Original Modifications needs a Commercial Agreement covering each
+     portion (Section 3.3).
+5.6  Where several people own different portions, each owns and licenses their
+     own portion. Joint authors of an indivisible work hold it as joint owners
+     under the law that applies to them.
+5.7  A Licensor may not grant, and this license does not purport to grant,
+     rights in anything the Licensor does not own or control.
+5.8  Independently developed software that is not a Modification stays Yours
+     and is not subject to this license.
+
+6. CONTRIBUTIONS
+
+6.1  Unless You and the Licensor sign a separate written agreement, a
+     Contribution You intentionally submit is licensed to the Licensor and to
+     all recipients under this license only, as to the copyright You own. No
+     copyright is assigned. The Licensor gets no right to Commercial Use or
+     commercial sublicensing of Your Contribution from this license alone. A
+     license granted under this Section ends only under Section 9.
+6.2  A Licensor that wants rights in Contributions beyond this license (for
+     example commercial relicensing) must obtain them through a separate
+     written agreement that discloses the rights and their scope. A copyright
+     assignment is a different legal act and needs its own express agreement.
+6.3  You represent that You have the right to make the Contribution, including
+     any authority of Your employer or client. The Licensor may decline any
+     Contribution.
+
+7. PATENTS
+
+7.1  Subject to this license, each Licensor and each Contributor grants You a
+     worldwide, non-exclusive, royalty-free, non-transferable patent license
+     under patent claims that it owns or controls and that are necessarily
+     infringed by its own portion of the Covered Software (alone or as
+     combined with the Original Work as released), only for the uses this
+     license permits. No other patent right is granted. No right is granted
+     under the patents of anyone else, and none under claims infringed only by
+     combining the Covered Software with other software.
+7.2  If You start patent litigation against a Licensor or Contributor (cross-
+     claims and counterclaims included) alleging that its portion of the
+     Covered Software infringes a patent, the patent licenses that party
+     granted You under Section 7.1 end on the date You file. A claim that is
+     unrelated to the Covered Software, or is against someone other than a
+     Licensor or Contributor of the portion at issue, ends nothing.
+7.3  Section 7.2 affects patent licenses only. It does not end copyright
+     licenses by itself.
+
+8. TRADEMARKS
+
+8.1  This license grants no right to use the trade names, trademarks, service
+     marks, logos or product names of any Licensor, Contributor, or of the
+     steward of this license text, except as needed to describe the origin of
+     the Covered Software truthfully and to reproduce the notices this license
+     requires, and to state truthfully that software is licensed under NSAL.
+8.2  You may not state or imply sponsorship, endorsement or affiliation, or use
+     a mark in a way likely to mislead.
+8.3  Nothing here claims that any mark is registered or cleared. A statement of
+     ownership of a mark applies only to the extent the claimant holds it.
+
+9. TERMINATION
+
+9.1  A "material breach" is a breach of Section 2, 4, 5.4, 8 or 11.4 that is not
+     trivial,
+     including unauthorized Commercial Use, removing required notices, not showing
+     the logo required by Section 11.4, false
+     claims of ownership or of another license, or Distribution without this
+     license text. Commercial Use without a Commercial Agreement is not a
+     license that can end, because none was ever granted (Section 2.3).
+9.2  A Licensor may end Your rights under this license by written notice that
+     identifies the breach. Notice is given by email to the address You
+     provided to that Licensor, or, if none, by posting it in the project's
+     issue tracker or contact channel and sending it to any address publicly
+     listed for You. It takes effect when received or, if delivery is
+     refused or fails through no fault of the Licensor, three days after
+     sending.
+9.3  Cure. If You stop the breach and fix its effects within 30 days after the
+     notice takes effect, the notice lapses and Your rights continue without
+     interruption. If You do not, Your rights end when the 30 days end.
+9.4  Reinstatement. After Your rights end, they are reinstated only by written
+     confirmation from the Licensor. Reinstatement does not excuse the past
+     breach and does not reach Commercial Use.
+9.5  Termination applies from the date it takes effect. This license does not
+     create a right to undo acts that were licensed when done.
+9.6  Termination of Your rights does not end the licenses of recipients who got
+     copies from You in compliance with this license and who comply with it.
+9.7  Termination of a patent license is governed by Section 7.2.
+9.8  A Commercial Agreement ends only under its own terms.
+9.9  Sections 2.3, 3, 5, 8, 10, 11 and 12 survive termination.
+
+10. DISCLAIMER OF WARRANTY AND LIMITATION OF LIABILITY
+
+10.1 Unless required by law or agreed in writing, the Licensor provides the
+     Covered Software "AS IS", WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+     express or implied, including merchantability, fitness for a particular
+     purpose, non-infringement, security, availability and uninterrupted or
+     error-free operation. You are responsible for deciding whether it is
+     appropriate for You.
+10.2 To the extent permitted by law, no Licensor or Contributor is liable to
+     You for damages arising from this license or the Covered Software,
+     including direct, indirect, special, incidental or consequential damages,
+     loss of data, profits or goodwill, even if advised of the possibility.
+10.3 Nothing in this license limits a right, remedy or liability that cannot be
+     excluded or limited by law, including mandatory consumer protection
+     rights and liability for fraud, intentional misconduct, death or personal
+     injury. A disclaimer may not be enforceable everywhere. If it is not
+     enforceable in a place, it applies to the greatest extent allowed there.
+10.4 This license is not a privacy, security, data protection or
+     support undertaking. Each party remains responsible for its own legal
+     compliance, including for any personal data it processes using the
+     Covered Software.
+
+11. THE NSAL TEXT
+
+11.1 Anyone may copy this license text, unmodified and with its version label,
+     to license their own software, on the condition stated in Section 11.4.
+     A changed text must not be called NSAL or Nova Source Available License,
+     and must not be presented as an official version.
+11.2 This text borrows structure and design ideas from the MIT License and the
+     Apache License, Version 2.0 but is independently written. It is neither
+     of those licenses, is not offered under either, and must not be described
+     as the Apache License or as the MIT License.
+11.3 A copy of this text is official only if it matches the text published by
+     the steward of NSAL for its version, and its SHA-256 checksum matches the checksum the steward publishes for that version.
+11.4 REQUIRED LOGO (a condition). The animated NOVA INC. logo is part of the
+     identity and notice of this license. Anyone who uses, copies, modifies,
+     Distributes, hosts or ships Covered Software, or who copies this license
+     text or applies NSAL to software (each a "Logo Party"), MUST comply with
+     this Section 11.4 as a condition of every right this license gives. This
+     is mandatory. It is not an optional courtesy.
+     (a) Show. A Logo Party MUST show the logo wherever it presents the
+         Covered Software, its license or its documentation to anyone. That
+         includes the README under its License section (the heading
+         "License"), as the first item under that heading; every other
+         documentation page, project website, package or listing page that
+         names NSAL; and the about, credits or licenses screen of any
+         application or user interface that shows credits or license
+         information. Where the software has no README, the main
+         documentation page that carries the NSAL notice.
+     (b) Keep. A Logo Party MUST keep the logo, and the logo notice file
+         (NSAL-CREDITS.md, or a file with the same content named in the notice
+         file or NOTICE of the software), in every copy, Modification and
+         Distribution of the Covered Software, in Source Form and in Object
+         Form, and MUST NOT remove, alter, crop, recolor, hide, obscure,
+         shrink below the size below, stop the animation of, or replace the
+         logo or that file, or move them where a reader does not normally
+         see them, such as a collapsed section. This applies to a Logo Party
+         that only runs the Covered Software as received: that party
+         shows the logo nowhere only because it presents the software
+         nowhere, but it may not remove or hide the logo where the software or
+         its documentation already shows it.
+     (c) Carry over. A Logo Party who adds the Covered Software to a larger
+         work, a bundle, a package, a container image or a hosted service
+         MUST carry the logo notice file and the logo into that work's
+         documentation, notices and credits.
+     The Logo Party must show exactly this image:
+         file name: nova-inc-logo.svg
+         source: https://raw.githubusercontent.com/segz7448/NSAL/main/assets/nova-inc-logo.svg
+         alt text: NOVA INC. (animated logo)
+     The image must be unaltered and in its animated form, at least 168 by 36
+     pixels, loaded from that source or from a byte-identical copy that the
+     Logo Party hosts. The steward publishes a copyable snippet in ADOPTION.md
+     and a tool, tools/nsal-logo.sh, that inserts the logo and the notice file
+     and checks for them. If a place cannot display images, the Logo Party
+     must show the name "NOVA INC." with a link to the source above.
+11.5 The logo shows only that the software uses NSAL. Showing it does not make
+     Nova Inc. a Licensor, owner, partner, sponsor, endorser or representative
+     of a Logo Party or of its software. It gives Nova Inc. no right in the
+     Logo Party's software, code, data, customers or revenue, and gives the
+     Logo Party no right in any mark. Section 8.1 permits showing the logo as
+     Section 11.4 requires. Nova Inc. declares the logo to be its mark and
+     part of the identity of this license. Nothing here claims that the mark
+     is registered or cleared (Section 8.3).
+11.6 Failing to show and keep the logo as Section 11.4 requires, including
+     removing, altering or hiding it, is a material breach under Section 9.1
+     by that Logo Party. The Licensor, or the steward of this text (Nova
+     Inc.), may give notice as Section 9.2 describes, and Section 9.3 applies:
+     restoring the logo as required within the cure period cures the breach.
+     If it is not cured, that Logo Party's rights under this license end as
+     Section 9.3 provides, and its permission in Section 11.1 to copy and
+     apply this text ends. That does not end licenses the Logo Party already
+     granted to recipients who comply with them (Section 9.6), and it does
+     not create any right in the Logo Party's own software. Section 11.4
+     binds each Logo Party as to what that party does. A recipient who gets
+     Covered Software from a Logo Party and does nothing else with it is
+     bound only by the second sentence of Section 11.4(b).
+
+12. GENERAL TERMS
+
+12.1 Governing law, venue and dispute resolution: as stated in the Licensor's
+     notice, if the Licensor chose to state them. If the notice states none,
+     the matter is decided under the law and by the courts that apply under
+     the ordinary rules of private international law.
+12.2 If a provision is held unenforceable, it is applied to the extent
+     permitted, and the rest stays in effect.
+12.3 This license, the notice and any Commercial Agreement are the entire
+     agreement between You and that Licensor about the Covered Software. A
+     Commercial Agreement prevails over this license where they differ.
+12.4 A failure to enforce a right is not a waiver of it, and no waiver is
+     effective unless it is written.
+12.5 You may not assign or transfer this license. A Licensor may assign its
+     copyright, and the new owner takes subject to this license.
+12.6 Headings are for convenience. "Including" means "including without
+     limitation". A reference to writing includes email.
+12.7 Acceptance: You accept this license by exercising a right it grants, and
+     in no other way unless the parties agree otherwise. You may also accept by
+     electronic means.
+12.8 Use of the Covered Software may be subject to export, sanctions and other
+     laws, and each party is responsible for its own compliance.
+
+END OF TERMS

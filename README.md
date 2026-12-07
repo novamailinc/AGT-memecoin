@@ -3,7 +3,7 @@
 ![python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![platform](https://img.shields.io/badge/platform-linux-lightgrey)
 ![modes](https://img.shields.io/badge/modes-paper%20%2B%20live%20demo-green)
-![license](https://img.shields.io/badge/license-TBD-lightgrey)
+![license](https://img.shields.io/badge/license-NSAL%201.0-blue)
 
 # meme-project — Solana memecoin trading bot (paper + live demo)
 
@@ -308,4 +308,13 @@ memecoins, not forex.
 
 ## License
 
-No license file is committed yet — add a `LICENSE` to set the terms (e.g. MIT, Apache-2.0). Demo/research software; not financial advice.
+<p><img src="https://raw.githubusercontent.com/segz7448/NSAL/main/assets/nova-inc-logo.svg" alt="NOVA INC. (animated logo)" width="168" height="36"></p>
+
+Licensed under the Nova Source Available License (NSAL) version 1.0. See the [LICENSE](LICENSE) file.
+
+Copyright (c) 2026 Zenas Ayansipe
+Licensed under the Nova Source Available License (NSAL) version 1.0.
+See the LICENSE file. Commercial use requires a written agreement.
+Commercial licensing contact: open an issue at https://github.com/novamailinc/AGT-memecoin/issues or contact https://github.com/novamailinc
+
+Free for noncommercial use. Any commercial use needs a signed written agreement with the copyright holder. Demo/research software; not financial advice.

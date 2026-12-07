@@ -312,4 +312,4 @@ memecoins, not forex.
 
 Licensed under the [Nova Source Available License (NSAL)](https://license.novamail.store) version 1.0. See the [LICENSE](https://github.com/novamailinc/AGT-memecoin/blob/main/LICENSE) file.
 
-Copyright (c) 2026 Novamailinc Licensed under the [Nova Source Available License (NSAL)](https://license.novamail.store) version 1.0. See the [LICENSE](https://github.com/novamailinc/AGT-memecoin/blob/main/LICENSE) file. Commercial use requires a written agreement.
+Copyright ©️ 2026 Novamailinc Licensed under the [Nova Source Available License (NSAL)](https://license.novamail.store) version 1.0. See the [LICENSE](https://github.com/novamailinc/AGT-memecoin/blob/main/LICENSE) file. Commercial use requires a written agreement.
